@@ -1,0 +1,16 @@
+node_modules/
+.wrangler/
+*.db
+*.db-journal
+.env
+.dev.vars
+.DS_Store
+data/
+data-export.sql
+*.db-shm
+*.db-wal
+*.csv
+
+# Claude Code local settings (may contain API tokens)
+.claude/settings.local.json
+.claude/settings.json

@@ -1,0 +1,133 @@
+# Keeper - CLAUDE.md
+
+## What is this?
+Pocket-replacement app for saving/reading web articles and academic papers. Runs on Cloudflare Workers + D1 (serverless SQLite). AI features via local Ollama. Zotero integration for academic reading management.
+
+## Architecture
+
+### Backend (Cloudflare Workers)
+- **Runtime**: Cloudflare Workers with Hono router (`src/index.js`)
+- **Database**: Cloudflare D1 (SQLite-compatible), database name `keeper-db`
+- **Static assets**: Served from `public/` via Workers Sites (`assets = { directory = "public" }` in wrangler.toml)
+- **Content extraction**: `linkedom` + `@mozilla/readability` (NOT jsdom - it doesn't work on Workers)
+- **FTS**: Manual FTS5 sync required - D1 doesn't support triggers, so `database.js` manually inserts/deletes FTS rows
+
+### Frontend (vanilla JS, no build step)
+- `public/app.js` - Main UI logic, auth, article management
+- `public/ollama.js` - Ollama client (browser-side, talks to localhost)
+- `public/styles.css` - Dark/light theme via CSS variables, responsive breakpoints at 768px and 480px
+- `public/mobile.html` - Standalone mobile save page with embedded CSS/JS
+- No framework, no bundler. All files served as-is.
+- **DOMPurify** (CDN) used for HTML sanitization in reader panel
+
+### Auth
+- Token-based: `KEEPER_TOKEN` Cloudflare secret
+- Middleware in `src/index.js` checks `Authorization: Bearer <token>` header only (query param support removed for security)
+- Frontend stores token in `localStorage` as `keeper_token`
+- If no `KEEPER_TOKEN` env var is set, auth is bypassed (dev mode)
+
+### AI (Ollama - client-side only)
+- All LLM calls go from browser directly to `localhost:11434` (Ollama)
+- Server has zero AI dependencies - it only stores results in `article_insights` table
+- Ollama settings stored in `localStorage` (`keeper_ollama_url`, `keeper_ollama_model`, `keeper_ollama_ctx`, `keeper_ollama_num_predict`)
+- Background generation: insight jobs continue even when user navigates away from article; results save to server and toast notification shown
+- **Two insight modes**: web articles get standard summary/key_points/tags; Zotero items get academic prompt (methodology, key_findings, limitations, relevance). Selection is automatic based on `article.source`
+- **Batch insights**: Sequential queue processes multiple articles one-at-a-time with progress bar and cancel support. Uses AbortController to cleanly abort in-flight Ollama requests.
+- **Range Vibe enrichment**: When articles have existing AI summaries in `article_insights`, Range Vibe includes those summaries (truncated to 200 chars) in the prompt for richer pattern analysis
+- **num_predict**: Configurable max output tokens in AI Settings modal. Stored in `localStorage`. Lower values = faster generation on constrained hardware. 0 = unlimited (Ollama default).
+- **CORS requirement**: Ollama must be started with `OLLAMA_ORIGINS="*"` to accept requests from the Workers domain
+
+### Zotero Integration
+- **Server-side only**: `src/zotero.js` talks to Zotero Web API v3 from Workers. No browser-side Zotero calls.
+- **Credentials**: Stored in D1 `settings` table (key-value), NOT in localStorage or env vars. API key + user ID.
+- **No full-library sync**: By design. Three manual import modes: date range (by `dateAdded`), collection, search.
+- **Preview-then-import flow**: Preview endpoints return lightweight item summaries; import endpoint re-fetches full items by key from Zotero API before saving. This avoids shape mismatches between preview and import data.
+- **Early termination on date range**: `fetchItemsByDateRange` paginates items sorted by `dateAdded` desc and stops once past the start date, avoiding full-library downloads for large Zotero libraries.
+- **Dedup**: Import checks both `zotero_key` and `url` to avoid duplicating items already in Keeper.
+- **Full-text**: `fetchFullText(itemKey)` attempts to pull indexed PDF text from Zotero; falls back to abstract-only display if unavailable.
+- **PDF attachments**: `fetchPdfFile(attachmentKey)` downloads PDF binary from Zotero Web API. Only works for cloud-synced PDFs — local-only files return 404.
+- **Academic full-text retrieval** (`POST /api/articles/:id/fetch-fulltext`): Multi-strategy pipeline: Unpaywall OA locations → DOI direct resolution → Semantic Scholar → Zotero fulltext API → Zotero PDF attachment. Most publisher sites block server-side access (403, JS-rendered pages), so success rate for paywalled papers is low.
+- **Client-side PDF upload** (`POST /api/articles/:id/upload-pdf`): Accepts pre-extracted text from browser-side pdf.js. This is the reliable path for academic full-text — user downloads PDF manually and uploads it. Server-side `unpdf` does NOT work in Workers (pdf.js needs browser APIs).
+- **PDF text cleanup**: `cleanPdfText()` in `app.js` does conservative line-by-line filtering of page numbers, running headers, DOI lines, and publisher boilerplate. Does NOT cut content by section headers — only removes clear artifacts.
+
+## Key Conventions
+
+### First-time setup
+See `SETUP.md`. In short: `npx wrangler login`, `npx wrangler d1 create keeper-db`,
+fill the two placeholders in `wrangler.toml`, apply migrations, set the
+`KEEPER_TOKEN` secret, deploy. The Worker URL is
+`https://keeper.<your-subdomain>.workers.dev`.
+
+### Deploying
+```bash
+npx wrangler deploy
+```
+Never commit a Cloudflare API token — that includes `.claude/settings.local.json`,
+where tokens embedded in permission strings are easy to leak by accident. That
+file is gitignored; keep it that way. Prefer `npx wrangler login` over passing
+`CLOUDFLARE_API_TOKEN` inline.
+
+### D1 Schema Changes
+Add a numbered file to `migrations/` and apply with
+`npx wrangler d1 migrations apply keeper-db --remote`. For one-off queries:
+```bash
+npx wrangler d1 execute keeper-db --command "SQL_HERE" --remote
+```
+Tables: `articles`, `tags`, `article_tags`, `articles_fts` (FTS5), `article_insights`, `settings`
+
+### API Pattern
+All API routes under `/api/*` require auth (when KEEPER_TOKEN is set). Routes follow REST conventions:
+- `GET/POST /api/articles` - list/create (POST accepts `source: 'vibe'` for Range Vibe entries)
+- `GET/PATCH/DELETE /api/articles/:id` - read/update/delete
+- `POST/PATCH/DELETE /api/articles/:id/tags/:tag` - tag operations
+- `GET/PUT /api/articles/:id/insights` - AI insights
+- `POST /api/articles/:id/fetch-fulltext` - multi-strategy academic full-text retrieval (Unpaywall, DOI, Semantic Scholar, Zotero)
+- `POST /api/articles/:id/upload-pdf` - accept client-extracted PDF text
+- `GET /api/articles/range?start=&end=` - date range query (for Range Vibe), LEFT JOINs `article_insights` for summaries
+- `PATCH /api/articles/:id/reading-status` - update reading status (unread/reading/read/reviewed)
+- `GET/POST/DELETE /api/zotero/settings` - Zotero credentials
+- `POST /api/zotero/test` - test Zotero connection
+- `GET /api/zotero/collections` - list Zotero collections
+- `POST /api/zotero/preview/{daterange,collection,search}` - preview items before import
+- `POST /api/zotero/import/{daterange,collection,search,selected}` - import items
+
+### Security
+- **CSP headers**: `Content-Security-Policy`, `X-Frame-Options`, `X-Content-Type-Options`, `Referrer-Policy` set on all responses
+- **CORS restricted**: Allowlist derived per-request from the Worker's own origin + `localhost:8787`, plus any `ALLOWED_ORIGINS` var (Hono `cors()` middleware)
+- **SSRF protection**: `validateUrl()` in `src/index.js` and `isAllowedUrl()` in `src/fetcher.js` block private IPs, localhost, non-HTTP schemes
+- **XSS prevention**: DOMPurify sanitizes article HTML in reader; `escapeJsString()` used for inline event handler string params
+- **Error sanitization**: `errorResponse()` logs real errors server-side but returns generic message to clients
+- **Input validation**: `limit` param capped at 1000; article URLs validated before fetch; vibe URLs use `crypto.randomUUID()`
+- **Unpaywall email**: Configured via `UNPAYWALL_EMAIL` env var in `wrangler.toml`, not hardcoded
+
+### Mobile Responsive
+- **Breakpoints**: 768px (tablet) and 480px (phone) in `public/styles.css`
+- **Sidebar**: Hidden on mobile, slides in as overlay via hamburger menu button with backdrop
+- **Reader**: Full-screen overlay on mobile (fixed position, fills viewport)
+- **Grid**: Single column on phones, 200px min on tablets
+- **Touch targets**: 44px minimum on buttons, nav items, tags
+- **Safe areas**: `env(safe-area-inset-*)` for notched devices
+- **PWA**: `manifest.json` with share target, `theme-color` meta tag for Android status bar
+
+### Gotchas
+1. **No jsdom on Workers** - Use `linkedom` for DOM parsing
+2. **No triggers in D1** - FTS must be manually synced in `database.js` create/update/delete methods
+3. **Fetch failures are normal** - Sites like NYT return 403; `fetcher.js` has a `buildFallback()` that saves URL/title/hostname anyway
+4. **CORS for Ollama** - Must set `OLLAMA_ORIGINS="*"` or the Workers domain, otherwise browser blocks requests with 403. On macOS, the Ollama.app menu bar service reads env vars from the launchd session, not your shell — `export OLLAMA_ORIGINS` in a terminal has no effect on it. Set it with `launchctl setenv OLLAMA_ORIGINS "*"` and restart the app; for a fix that survives reboots, install a `RunAtLoad` LaunchAgent (e.g. `~/Library/LaunchAgents/com.<user>.ollama-origins.plist`) that runs that `launchctl setenv` command at login. If you see "address already in use" from `ollama serve`, that means the app is already running as this service — check `lsof -nP -iTCP:11434 -sTCP:LISTEN` rather than trying to start a second instance.
+5. **Browser extensions** need the auth token configured in extension options (stored in `browser.storage.local`)
+6. **wrangler version** - Project was built with wrangler 3.x; update to 4.x may require config changes
+7. **Zotero API itemType filter** - Don't use `itemType: '-attachment || -note'` as a query param; Zotero rejects it with 400. Filter client-side with `filterImportable()` instead.
+8. **Zotero preview vs import shape** - Preview endpoints return flattened summaries for display; import must re-fetch full items by key. Never pass preview-shaped items to `mapZoteroItem()`.
+9. **Zotero date range = dateAdded** - The date range import filters by when items were added to Zotero, not by publication date. This is intentional for the "sync recent additions" use case.
+10. **Settings table** - `settings` is a generic key-value store in D1. Currently stores `zotero_api_key` and `zotero_user_id`. Use `createSettingsDb(db)` from `database.js`.
+11. **unpdf doesn't work in Workers** - pdf.js requires browser APIs (`_isSameOrigin` etc.). Use client-side pdf.js via CDN for PDF text extraction instead. The `unpdf` package has been removed from `package.json`.
+12. **Publisher sites block server-side fetches** - Taylor & Francis, Elsevier, etc. return 403 or serve JS-rendered shells. `linkedom` + Readability extracts 0 words from these. Upload PDF is the reliable fallback.
+13. **Zotero Web API can't serve local-only PDFs** - If a PDF exists only in the user's local Zotero data directory (not synced to Zotero cloud storage), the `/items/{key}/file` endpoint returns 404.
+14. **Unpaywall requires a real email** - The API rejects `@example.com` addresses with 422. Set `UNPAYWALL_EMAIL` env var in wrangler.toml.
+15. **Vibe entries use synthetic URLs** - Articles with `source: 'vibe'` use `keeper://vibe/{uuid}` as their URL since the `url` column is NOT NULL. These have no external link.
+16. **Auth token header only** - Query parameter `?token=` support was removed for security. All clients must use `Authorization: Bearer` header.
+17. **DOMPurify required** - Loaded from CDN in `index.html`. If it fails to load, `sanitizeHtml()` falls back to stripping all HTML tags.
+18. **Source filter includes vibes** - Four source filter buttons: All / Web / Zotero / Vibes. Vibe entries hide reading status, "Open original" link, and AI insights section in the reader.
+19. **CORS is derived, not hardcoded** - The allowlist is built per-request from the Worker's own origin plus `http://localhost:8787`. Set `ALLOWED_ORIGINS` (comma-separated) in `wrangler.toml` only for extra origins like a custom domain. Don't reintroduce a hardcoded deployment URL.
+20. **Extensions ship with no server URL** - `DEFAULT_SERVER` is `''` in all extension scripts; the URL and token are entered in the extension's options page and stored in extension storage. Both Chrome and Firefox send `Authorization: Bearer`.
+21. **The bookmarklet is generated at runtime** - `public/bookmarklet.html` builds the snippet from `window.location.origin` and the `keeper_token` in localStorage, so it embeds the user's token. It must be re-dragged after a token change.

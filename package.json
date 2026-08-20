@@ -1,0 +1,33 @@
+{
+  "name": "keeper",
+  "version": "2.0.0",
+  "description": "Self-hosted read-later and academic reading app — Cloudflare Workers + D1, Zotero import, local Ollama AI insights",
+  "main": "src/index.js",
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "db:create": "wrangler d1 create keeper-db",
+    "db:migrate": "wrangler d1 migrations apply keeper-db --remote",
+    "db:migrate:local": "wrangler d1 migrations apply keeper-db --local"
+  },
+  "keywords": [
+    "pocket",
+    "articles",
+    "bookmarks",
+    "read-later",
+    "zotero",
+    "research",
+    "cloudflare-workers"
+  ],
+  "author": "Alex Gekker",
+  "license": "MIT",
+  "dependencies": {
+    "@mozilla/readability": "^0.5.0",
+    "hono": "^4.0.0",
+    "linkedom": "^0.16.0"
+  },
+  "devDependencies": {
+    "wrangler": "^4.79.0"
+  }
+}

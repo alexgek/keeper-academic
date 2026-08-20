@@ -1,0 +1,1630 @@
+let currentView = 'unread';
+let currentTag = null;
+let currentSource = '';
+let currentArticle = null;
+let allArticles = [];
+let allTags = [];
+let zoteroPreviewItems = [];
+
+// --- Auth helpers ---
+function getToken() {
+  return localStorage.getItem('keeper_token') || '';
+}
+
+function authFetch(url, options = {}) {
+  const token = getToken();
+  if (token) {
+    options.headers = options.headers || {};
+    options.headers['Authorization'] = `Bearer ${token}`;
+  }
+  return fetch(url, options).then(res => {
+    if (res.status === 401) {
+      localStorage.removeItem('keeper_token');
+      showLoginScreen();
+      throw new Error('Unauthorized');
+    }
+    return res;
+  });
+}
+
+function showLoginScreen() {
+  document.getElementById('loginScreen').classList.remove('hidden');
+  document.querySelector('.app').style.display = 'none';
+}
+
+async function checkAuth() {
+  const token = getToken();
+  try {
+    const res = await fetch('/api/tags', {
+      headers: token ? { 'Authorization': `Bearer ${token}` } : {}
+    });
+    if (res.status === 401) {
+      showLoginScreen();
+      return false;
+    }
+    return true;
+  } catch {
+    return true; // network error, try anyway
+  }
+}
+
+function initLogin() {
+  const loginBtn = document.getElementById('loginBtn');
+  const loginInput = document.getElementById('loginToken');
+  const loginError = document.getElementById('loginError');
+
+  async function attemptLogin() {
+    const token = loginInput.value.trim();
+    if (!token) return;
+
+    try {
+      const res = await fetch('/api/tags', {
+        headers: { 'Authorization': `Bearer ${token}` }
+      });
+      if (res.status === 401) {
+        loginError.style.display = 'block';
+        return;
+      }
+      localStorage.setItem('keeper_token', token);
+      document.getElementById('loginScreen').classList.add('hidden');
+      document.querySelector('.app').style.display = 'flex';
+      loginError.style.display = 'none';
+      loadArticles();
+      loadTags();
+    } catch {
+      loginError.style.display = 'block';
+    }
+  }
+
+  loginBtn.addEventListener('click', attemptLogin);
+  loginInput.addEventListener('keypress', (e) => {
+    if (e.key === 'Enter') attemptLogin();
+  });
+}
+
+// Initialize app
+document.addEventListener('DOMContentLoaded', async () => {
+  initLogin();
+  const authed = await checkAuth();
+  if (!authed) return;
+
+  initEventListeners();
+  loadArticles();
+  loadTags();
+});
+
+function initEventListeners() {
+  // Add article
+  document.getElementById('addBtn').addEventListener('click', addArticle);
+  document.getElementById('urlInput').addEventListener('keypress', (e) => {
+    if (e.key === 'Enter') addArticle();
+  });
+  document.getElementById('addTagsInput').addEventListener('keypress', (e) => {
+    if (e.key === 'Enter') addArticle();
+  });
+
+  // Navigation
+  document.querySelectorAll('.nav-item').forEach(item => {
+    item.addEventListener('click', (e) => {
+      e.preventDefault();
+      document.querySelectorAll('.nav-item').forEach(i => i.classList.remove('active'));
+      item.classList.add('active');
+      currentView = item.dataset.view;
+      currentTag = null;
+      closeSidebar();
+      loadArticles();
+    });
+  });
+
+  // Search
+  let searchTimeout;
+  document.getElementById('searchInput').addEventListener('input', (e) => {
+    clearTimeout(searchTimeout);
+    searchTimeout = setTimeout(() => {
+      if (e.target.value.trim()) {
+        searchArticles(e.target.value);
+      } else {
+        loadArticles();
+      }
+    }, 300);
+  });
+
+  // View toggle
+  document.querySelectorAll('.view-btn').forEach(btn => {
+    btn.addEventListener('click', () => {
+      document.querySelectorAll('.view-btn').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+      const layout = btn.dataset.layout;
+      const list = document.getElementById('articlesList');
+      list.className = layout === 'grid' ? 'articles-list grid-view' : 'articles-list list-view';
+    });
+  });
+
+  // Mobile sidebar toggle
+  document.getElementById('hamburgerBtn').addEventListener('click', toggleSidebar);
+  document.getElementById('sidebarBackdrop').addEventListener('click', closeSidebar);
+
+  // Reader panel
+  document.getElementById('closeReader').addEventListener('click', closeReader);
+
+  // Import modal
+  document.getElementById('importBtn').addEventListener('click', () => {
+    document.getElementById('modal').classList.remove('hidden');
+  });
+  document.getElementById('cancelImport').addEventListener('click', () => {
+    document.getElementById('modal').classList.add('hidden');
+  });
+  document.getElementById('confirmImport').addEventListener('click', importFromPocket);
+
+  // Tag modal
+  document.getElementById('cancelTag').addEventListener('click', () => {
+    document.getElementById('tagModal').classList.add('hidden');
+  });
+  document.getElementById('confirmTag').addEventListener('click', addTags);
+
+  // Ollama settings modal
+  document.getElementById('ollamaSettingsBtn').addEventListener('click', openOllamaSettings);
+  document.getElementById('ollamaCancelBtn').addEventListener('click', () => {
+    document.getElementById('ollamaModal').classList.add('hidden');
+  });
+  document.getElementById('ollamaSaveBtn').addEventListener('click', saveOllamaSettings);
+  document.getElementById('ollamaTestBtn').addEventListener('click', testOllamaConnection);
+
+  // Insights
+  document.getElementById('generateInsightsBtn').addEventListener('click', generateArticleInsights);
+
+  // Range Vibe
+  document.getElementById('rangeVibeBtn').addEventListener('click', () => {
+    document.getElementById('rangeVibeResult').style.display = 'none';
+    document.getElementById('rangeVibeModal').classList.remove('hidden');
+  });
+  document.getElementById('rangeVibeCloseBtn').addEventListener('click', () => {
+    document.getElementById('rangeVibeModal').classList.add('hidden');
+  });
+  document.querySelectorAll('.range-preset').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const days = parseInt(btn.dataset.days);
+      runRangeVibe(days);
+    });
+  });
+  document.getElementById('rangeVibeCustomBtn').addEventListener('click', () => {
+    const start = document.getElementById('rangeStart').value;
+    const end = document.getElementById('rangeEnd').value;
+    if (!start || !end) { showToast('Select both dates'); return; }
+    runRangeVibe(null, new Date(start).getTime(), new Date(end + 'T23:59:59').getTime());
+  });
+
+  // Batch insights
+  document.getElementById('batchInsightsBtn').addEventListener('click', startBatchInsights);
+
+  // Source filters
+  document.querySelectorAll('.source-filter-btn').forEach(btn => {
+    btn.addEventListener('click', () => {
+      document.querySelectorAll('.source-filter-btn').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+      currentSource = btn.dataset.source;
+      closeSidebar();
+      loadArticles();
+    });
+  });
+
+  // Reading status
+  document.getElementById('readingStatusSelect').addEventListener('change', async (e) => {
+    if (!currentArticle) return;
+    try {
+      await authFetch(`/api/articles/${currentArticle.id}/reading-status`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ status: e.target.value })
+      });
+      currentArticle.reading_status = e.target.value;
+      showToast(`Status: ${e.target.value}`);
+      loadArticles();
+    } catch {
+      showToast('Failed to update reading status');
+    }
+  });
+
+  // Zotero
+  document.getElementById('zoteroBtn').addEventListener('click', openZoteroModal);
+  document.getElementById('zoteroCloseBtn').addEventListener('click', () => {
+    document.getElementById('zoteroModal').classList.add('hidden');
+  });
+  document.getElementById('zoteroTestBtn').addEventListener('click', testZoteroConnection);
+  document.getElementById('zoteroSaveBtn').addEventListener('click', saveZoteroSettings);
+  document.getElementById('zoteroDisconnectBtn').addEventListener('click', disconnectZotero);
+
+  // Zotero import tabs
+  document.querySelectorAll('.zotero-tab').forEach(tab => {
+    tab.addEventListener('click', () => {
+      document.querySelectorAll('.zotero-tab').forEach(t => t.classList.remove('active'));
+      tab.classList.add('active');
+      document.querySelectorAll('.zotero-tab-content').forEach(c => c.style.display = 'none');
+      document.getElementById('zoteroTab' + capitalize(tab.dataset.tab)).style.display = 'flex';
+    });
+  });
+
+  document.getElementById('zoteroPreviewDateBtn').addEventListener('click', previewZoteroByDate);
+  document.getElementById('zoteroPreviewCollBtn').addEventListener('click', previewZoteroByCollection);
+  document.getElementById('zoteroPreviewSearchBtn').addEventListener('click', previewZoteroBySearch);
+  document.getElementById('zoteroImportBtn').addEventListener('click', importSelectedZotero);
+  document.getElementById('zoteroSelectAll').addEventListener('change', (e) => {
+    document.querySelectorAll('.zotero-preview-item input[type="checkbox"]').forEach(cb => {
+      cb.checked = e.target.checked;
+    });
+  });
+
+  // Check Ollama status on load
+  updateOllamaStatus();
+}
+
+async function addArticle() {
+  const input = document.getElementById('urlInput');
+  const tagsInput = document.getElementById('addTagsInput');
+  const url = input.value.trim();
+  const tags = tagsInput.value.split(',').map(t => t.trim()).filter(t => t);
+
+  if (!url) return;
+
+  try {
+    showToast('Adding article...');
+    const response = await authFetch('/api/articles', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ url, tags })
+    });
+
+    if (response.status === 409) {
+      showToast('Article already exists');
+      return;
+    }
+
+    if (!response.ok) {
+      const error = await response.json();
+      throw new Error(error.error);
+    }
+
+    input.value = '';
+    tagsInput.value = '';
+    showToast('Article added successfully');
+    loadArticles();
+    loadTags();
+  } catch (error) {
+    showToast('Failed to add article: ' + error.message);
+  }
+}
+
+async function loadArticles() {
+  const list = document.getElementById('articlesList');
+  list.innerHTML = '<div class="loading">Loading...</div>';
+
+  try {
+    let url = '/api/articles?';
+
+    if (currentView === 'unread') {
+      url += 'archived=false';
+    } else if (currentView === 'favorites') {
+      url += 'favorite=true';
+    } else if (currentView === 'archive') {
+      url += 'archived=true';
+    }
+
+    if (currentTag) {
+      url += `&tag=${encodeURIComponent(currentTag)}`;
+    }
+
+    if (currentSource) {
+      url += `&source=${encodeURIComponent(currentSource)}`;
+    }
+
+    const response = await authFetch(url);
+    allArticles = await response.json();
+
+    renderArticles(allArticles);
+    updateCounts();
+  } catch (error) {
+    list.innerHTML = '<div class="error">Failed to load articles</div>';
+  }
+}
+
+async function searchArticles(query) {
+  const list = document.getElementById('articlesList');
+  list.innerHTML = '<div class="loading">Searching...</div>';
+
+  try {
+    const response = await authFetch(`/api/articles/search?q=${encodeURIComponent(query)}`);
+    const articles = await response.json();
+    renderArticles(articles);
+  } catch (error) {
+    list.innerHTML = '<div class="error">Search failed</div>';
+  }
+}
+
+function renderArticles(articles) {
+  const list = document.getElementById('articlesList');
+
+  if (articles.length === 0) {
+    list.innerHTML = `
+      <div class="empty-state">
+        <div class="empty-state-icon">📚</div>
+        <h2>No articles yet</h2>
+        <p>Add URLs above to start building your library</p>
+      </div>
+    `;
+    return;
+  }
+
+  list.innerHTML = articles.map(article => {
+    const sourceBadge = article.source === 'zotero'
+      ? '<span class="source-badge source-zotero">Zotero</span>'
+      : article.source === 'vibe'
+      ? '<span class="source-badge source-vibe">Vibe</span>'
+      : '';
+    const statusBadge = article.reading_status && article.reading_status !== 'unread'
+      ? `<span class="reading-status-badge status-${article.reading_status}">${article.reading_status}</span>`
+      : '';
+    return `
+    <div class="article-card" data-id="${article.id}">
+      ${sourceBadge}
+      <div class="article-header">
+        <h3 class="article-title">${escapeHtml(article.title)}</h3>
+        <div class="article-actions">
+          ${statusBadge}
+          <button onclick="toggleFavorite(${article.id}, ${article.favorite})" class="${article.favorite ? 'active' : ''}" title="Favorite">${article.favorite ? '★' : '☆'}</button>
+          <button onclick="toggleArchive(${article.id}, ${article.archived})" title="${article.archived ? 'Unarchive' : 'Archive'}">📦</button>
+        </div>
+      </div>
+      <div class="article-meta">
+        ${article.site_name || article.publication || ''} ${article.reading_time ? `· ${article.reading_time} min read` : ''}${article.doi ? ` · ${article.doi}` : ''}
+      </div>
+      <div class="article-excerpt">${escapeHtml(article.excerpt || article.abstract || '').substring(0, 200)}${(article.excerpt || article.abstract || '').length > 200 ? '...' : ''}</div>
+      ${article.tags ? `
+        <div class="article-tags">
+          ${article.tags.split(',').map(tag => `<span class="tag"><span onclick="filterByTag('${escapeJsString(tag)}')">${escapeHtml(tag)}</span><button class="tag-edit" onclick="event.stopPropagation();renameTag(${article.id},'${escapeJsString(tag)}')" title="Rename">✎</button><button class="tag-remove" onclick="event.stopPropagation();removeTag(${article.id},'${escapeJsString(tag)}')" title="Remove">×</button></span>`).join('')}
+          <button class="add-tag-btn" onclick="openTagModal(${article.id})">+ Add tag</button>
+        </div>
+      ` : `<div class="article-tags"><button class="add-tag-btn" onclick="openTagModal(${article.id})">+ Add tag</button></div>`}
+    </div>
+  `;}).join('');
+
+  // Add click listeners to cards
+  document.querySelectorAll('.article-card').forEach(card => {
+    card.addEventListener('click', (e) => {
+      if (!e.target.closest('button') && !e.target.closest('.tag')) {
+        openReader(parseInt(card.dataset.id));
+      }
+    });
+  });
+}
+
+async function openReader(id) {
+  try {
+    const response = await authFetch(`/api/articles/${id}`);
+    currentArticle = await response.json();
+
+    document.getElementById('readerTitle').textContent = currentArticle.title;
+    document.getElementById('readerAuthor').textContent = currentArticle.author || '';
+    document.getElementById('readerSite').textContent = currentArticle.site_name || currentArticle.publication || '';
+    document.getElementById('readerTime').textContent = currentArticle.reading_time ? `${currentArticle.reading_time} min read` : '';
+    document.getElementById('readerBody').innerHTML = sanitizeHtml(currentArticle.content || (currentArticle.abstract ? `<div class="abstract-display"><h3>Abstract</h3><p>${escapeHtml(currentArticle.abstract)}</p></div>` : '<p>No content available</p>'));
+    document.getElementById('originalLink').href = currentArticle.url;
+
+    // Source badge
+    const badge = document.getElementById('readerSourceBadge');
+    if (currentArticle.source === 'zotero') {
+      badge.textContent = 'Zotero';
+      badge.className = 'source-badge source-zotero';
+      badge.style.display = '';
+    } else if (currentArticle.source === 'vibe') {
+      badge.textContent = 'Vibe';
+      badge.className = 'source-badge source-vibe';
+      badge.style.display = '';
+    } else {
+      badge.style.display = 'none';
+    }
+
+    // Hide article-specific features for vibe entries
+    const isVibe = currentArticle.source === 'vibe';
+    document.getElementById('readingStatusSelect').style.display = isVibe ? 'none' : '';
+    document.getElementById('originalLink').style.display = isVibe ? 'none' : '';
+    document.getElementById('insightsSection').style.display = isVibe ? 'none' : '';
+
+    // Academic metadata
+    const acadMeta = document.getElementById('readerAcademicMeta');
+    if (currentArticle.source === 'zotero' && (currentArticle.doi || currentArticle.publication || currentArticle.item_type)) {
+      document.getElementById('readerDoi').textContent = currentArticle.doi || '';
+      document.getElementById('readerDoi').dataset.label = currentArticle.doi ? 'DOI: ' : '';
+      document.getElementById('readerPublication').textContent = currentArticle.publication || '';
+      document.getElementById('readerPublication').dataset.label = currentArticle.publication ? 'Publication: ' : '';
+      document.getElementById('readerItemType').textContent = currentArticle.item_type || '';
+      document.getElementById('readerItemType').dataset.label = currentArticle.item_type ? 'Type: ' : '';
+      acadMeta.style.display = '';
+    } else {
+      acadMeta.style.display = 'none';
+    }
+
+    // Fetch full text button for academic papers without content
+    const fetchFullTextEl = document.getElementById('fetchFullTextRow');
+    const hasMinimalContent = !currentArticle.content || currentArticle.word_count < 100;
+    if (currentArticle.source === 'zotero' && hasMinimalContent && (currentArticle.doi || currentArticle.zotero_key)) {
+      fetchFullTextEl.style.display = '';
+      fetchFullTextEl.innerHTML = `
+        <label class="btn btn-primary btn-small upload-pdf-btn">Upload PDF<input type="file" accept=".pdf" onchange="uploadPdf(this)" style="display:none;" /></label>
+        <button class="btn btn-secondary btn-small" onclick="fetchFullText()">Auto-fetch</button>`;
+    } else {
+      fetchFullTextEl.style.display = 'none';
+    }
+
+    // Reading status
+    document.getElementById('readingStatusSelect').value = currentArticle.reading_status || 'unread';
+
+    // Update action buttons
+    document.getElementById('favoriteBtn').classList.toggle('active', currentArticle.favorite === 1);
+    document.getElementById('archiveBtn').textContent = currentArticle.archived ? '📂' : '📦';
+
+    // Render tags
+    const tagsContainer = document.getElementById('readerTags');
+    if (currentArticle.tags) {
+      tagsContainer.innerHTML = currentArticle.tags.split(',').map(tag =>
+        `<span class="tag"><span>${escapeHtml(tag)}</span><button class="tag-edit" onclick="renameTag(${currentArticle.id},'${escapeJsString(tag)}')" title="Rename">✎</button><button class="tag-remove" onclick="removeTag(${currentArticle.id},'${escapeJsString(tag)}')" title="Remove">×</button></span>`
+      ).join('') + '<button class="add-tag-btn" onclick="openTagModal(' + currentArticle.id + ')">+ Add tag</button>';
+    } else {
+      tagsContainer.innerHTML = '<button class="add-tag-btn" onclick="openTagModal(' + currentArticle.id + ')">+ Add tag</button>';
+    }
+
+    document.getElementById('readerPanel').classList.remove('hidden');
+
+    // Load AI insights
+    loadInsights(currentArticle.id);
+    updateOllamaStatus();
+
+    // Setup action listeners
+    document.getElementById('favoriteBtn').onclick = () => toggleFavorite(currentArticle.id, currentArticle.favorite);
+    document.getElementById('archiveBtn').onclick = () => toggleArchive(currentArticle.id, currentArticle.archived);
+    document.getElementById('deleteBtn').onclick = () => deleteArticle(currentArticle.id);
+  } catch (error) {
+    showToast('Failed to load article');
+  }
+}
+
+// --- Mobile sidebar ---
+
+const isMobileQuery = window.matchMedia('(max-width: 768px)');
+
+function toggleSidebar() {
+  const sidebar = document.querySelector('.sidebar');
+  const backdrop = document.getElementById('sidebarBackdrop');
+  sidebar.classList.toggle('sidebar-open');
+  backdrop.classList.toggle('visible');
+}
+
+function closeSidebar() {
+  document.querySelector('.sidebar').classList.remove('sidebar-open');
+  document.getElementById('sidebarBackdrop').classList.remove('visible');
+}
+
+function closeReader() {
+  document.getElementById('readerPanel').classList.add('hidden');
+  currentArticle = null;
+}
+
+async function toggleFavorite(id, currentState) {
+  try {
+    await authFetch(`/api/articles/${id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ favorite: !currentState })
+    });
+    loadArticles();
+    if (currentArticle && currentArticle.id === id) {
+      openReader(id);
+    }
+  } catch (error) {
+    showToast('Failed to update favorite');
+  }
+}
+
+async function toggleArchive(id, currentState) {
+  try {
+    await authFetch(`/api/articles/${id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ archived: !currentState })
+    });
+    loadArticles();
+    if (currentArticle && currentArticle.id === id) {
+      closeReader();
+    }
+  } catch (error) {
+    showToast('Failed to update archive status');
+  }
+}
+
+async function removeTag(articleId, tagName) {
+  try {
+    await authFetch(`/api/articles/${articleId}/tags/${encodeURIComponent(tagName)}`, {
+      method: 'DELETE'
+    });
+    showToast(`Tag "${tagName}" removed`);
+    loadArticles();
+    loadTags();
+    if (currentArticle && currentArticle.id === articleId) {
+      openReader(articleId);
+    }
+  } catch (error) {
+    showToast('Failed to remove tag');
+  }
+}
+
+async function renameTag(articleId, oldName) {
+  const newName = prompt(`Rename tag "${oldName}" to:`, oldName);
+  if (!newName || newName.trim() === oldName) return;
+
+  try {
+    await authFetch(`/api/articles/${articleId}/tags/${encodeURIComponent(oldName)}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ newName: newName.trim() })
+    });
+    showToast(`Tag renamed to "${newName.trim()}"`);
+    loadArticles();
+    loadTags();
+    if (currentArticle && currentArticle.id === articleId) {
+      openReader(articleId);
+    }
+  } catch (error) {
+    showToast('Failed to rename tag');
+  }
+}
+
+async function deleteArticle(id) {
+  if (!confirm('Are you sure you want to delete this article?')) return;
+
+  try {
+    await authFetch(`/api/articles/${id}`, { method: 'DELETE' });
+    showToast('Article deleted');
+    closeReader();
+    loadArticles();
+    loadTags();
+  } catch (error) {
+    showToast('Failed to delete article');
+  }
+}
+
+async function loadTags() {
+  try {
+    const response = await authFetch('/api/tags');
+    allTags = await response.json();
+
+    const list = document.getElementById('tagsList');
+    list.innerHTML = allTags
+      .filter(tag => tag.count > 0)
+      .map(tag => `
+        <div class="tag-item ${currentTag === tag.name ? 'active' : ''}" onclick="filterByTag('${escapeJsString(tag.name)}')">
+          <span>${escapeHtml(tag.name)}</span>
+          <span>${tag.count}</span>
+        </div>
+      `).join('');
+  } catch (error) {
+    console.error('Failed to load tags');
+  }
+}
+
+function filterByTag(tagName) {
+  if (currentTag === tagName) {
+    currentTag = null;
+  } else {
+    currentTag = tagName;
+  }
+
+  document.querySelectorAll('.nav-item').forEach(i => i.classList.remove('active'));
+  closeSidebar();
+  loadArticles();
+  loadTags();
+}
+
+function openTagModal(articleId) {
+  window.currentTagArticleId = articleId;
+  document.getElementById('tagInput').value = '';
+  document.getElementById('tagModal').classList.remove('hidden');
+}
+
+async function addTags() {
+  const input = document.getElementById('tagInput');
+  const tags = input.value.split(',').map(t => t.trim()).filter(t => t);
+
+  if (tags.length === 0) return;
+
+  try {
+    for (const tag of tags) {
+      await authFetch(`/api/articles/${window.currentTagArticleId}/tags`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ tag })
+      });
+    }
+
+    document.getElementById('tagModal').classList.add('hidden');
+    showToast('Tags added');
+    loadArticles();
+    loadTags();
+
+    if (currentArticle && currentArticle.id === window.currentTagArticleId) {
+      openReader(window.currentTagArticleId);
+    }
+  } catch (error) {
+    showToast('Failed to add tags');
+  }
+}
+
+async function importFromPocket() {
+  const textarea = document.getElementById('importText');
+  const content = textarea.value.trim();
+  const importType = document.querySelector('input[name="importType"]:checked').value;
+
+  if (!content) return;
+
+  try {
+    showToast('Importing... This may take a while');
+    document.getElementById('modal').classList.add('hidden');
+
+    const endpoint = importType === 'csv' ? '/api/import/pocket-csv' : '/api/import/pocket';
+    const body = importType === 'csv' ? { csv: content } : { html: content };
+
+    const response = await authFetch(endpoint, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body)
+    });
+
+    const result = await response.json();
+    const skipped = result.skipped || 0;
+    showToast(`Imported ${result.imported} articles. ${skipped} skipped (already existed). ${result.failed} failed.`);
+
+    textarea.value = '';
+    loadArticles();
+    loadTags();
+  } catch (error) {
+    showToast('Import failed: ' + error.message);
+  }
+}
+
+function updateCounts() {
+  const unreadCount = allArticles.filter(a => !a.archived).length;
+  const favCount = allArticles.filter(a => a.favorite).length;
+  const archiveCount = allArticles.filter(a => a.archived).length;
+
+  document.getElementById('unreadCount').textContent = unreadCount;
+  document.getElementById('favCount').textContent = favCount;
+  document.getElementById('archiveCount').textContent = archiveCount;
+}
+
+function showToast(message) {
+  const toast = document.getElementById('toast');
+  toast.textContent = message;
+  toast.classList.remove('hidden');
+  setTimeout(() => {
+    toast.classList.add('hidden');
+  }, 3000);
+}
+
+function escapeHtml(text) {
+  const div = document.createElement('div');
+  div.textContent = text;
+  return div.innerHTML;
+}
+
+// Escape for safe use inside JS string literals in inline event handlers
+function escapeJsString(str) {
+  return String(str).replace(/\\/g, '\\\\').replace(/'/g, "\\'").replace(/"/g, '\\"').replace(/</g, '\\x3c').replace(/>/g, '\\x3e');
+}
+
+// Sanitize HTML content to prevent stored XSS
+function sanitizeHtml(html) {
+  if (typeof DOMPurify !== 'undefined') {
+    return DOMPurify.sanitize(html, {
+      ALLOWED_TAGS: ['p', 'br', 'b', 'i', 'em', 'strong', 'a', 'ul', 'ol', 'li', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'blockquote', 'pre', 'code', 'img', 'figure', 'figcaption', 'div', 'span', 'table', 'thead', 'tbody', 'tr', 'th', 'td', 'sup', 'sub', 'hr'],
+      ALLOWED_ATTR: ['href', 'src', 'alt', 'title', 'class', 'target', 'rel', 'width', 'height'],
+      ALLOW_DATA_ATTR: false
+    });
+  }
+  // Fallback: strip all tags if DOMPurify not loaded
+  const div = document.createElement('div');
+  div.textContent = html;
+  return div.innerHTML;
+}
+
+// --- Ollama Settings ---
+
+async function updateOllamaStatus() {
+  const dot = document.getElementById('ollamaStatus');
+  if (!dot) return;
+  const { connected } = await Ollama.checkConnection();
+  dot.className = 'ollama-status ' + (connected ? 'connected' : 'disconnected');
+  dot.title = connected ? 'Ollama connected' : 'Ollama not connected';
+}
+
+function openOllamaSettings() {
+  const s = Ollama.getSettings();
+  document.getElementById('ollamaUrl').value = s.url;
+  document.getElementById('ollamaCtx').value = s.numCtx;
+  document.getElementById('ollamaNumPredict').value = parseInt(localStorage.getItem('keeper_ollama_num_predict')) || 0;
+  document.getElementById('ollamaConnectionStatus').textContent = '';
+  document.getElementById('ollamaConnectionStatus').className = 'ollama-connection-msg';
+  document.getElementById('ollamaModal').classList.remove('hidden');
+  testOllamaConnection();
+}
+
+async function testOllamaConnection() {
+  const urlInput = document.getElementById('ollamaUrl');
+  const status = document.getElementById('ollamaConnectionStatus');
+  const select = document.getElementById('ollamaModel');
+  const tempUrl = urlInput.value.trim();
+
+  status.textContent = 'Connecting...';
+  status.className = 'ollama-connection-msg';
+
+  try {
+    const res = await fetch(`${tempUrl}/api/tags`);
+    if (!res.ok) throw new Error('Bad response');
+    const data = await res.json();
+    const models = (data.models || []).map(m => m.name);
+    const currentModel = Ollama.getSettings().model;
+
+    select.innerHTML = models.map(m =>
+      `<option value="${m}" ${m === currentModel ? 'selected' : ''}>${m}</option>`
+    ).join('');
+
+    status.textContent = `Connected. ${models.length} model(s) available.`;
+    status.className = 'ollama-connection-msg success';
+  } catch {
+    select.innerHTML = '<option value="">-- not connected --</option>';
+    status.textContent = 'Cannot connect. Is Ollama running? (ollama serve)';
+    status.className = 'ollama-connection-msg error';
+  }
+}
+
+function saveOllamaSettings() {
+  Ollama.saveSettings({
+    url: document.getElementById('ollamaUrl').value.trim(),
+    model: document.getElementById('ollamaModel').value,
+    numCtx: parseInt(document.getElementById('ollamaCtx').value) || 8192
+  });
+  const numPredict = parseInt(document.getElementById('ollamaNumPredict').value) || 0;
+  localStorage.setItem('keeper_ollama_num_predict', numPredict.toString());
+  document.getElementById('ollamaModal').classList.add('hidden');
+  updateOllamaStatus();
+  showToast('AI settings saved');
+}
+
+// --- Article Insights ---
+
+// Track background generation jobs: articleId -> { active, articleId }
+window._insightJobs = {};
+
+async function generateArticleInsights() {
+  if (!currentArticle) return;
+
+  const articleId = currentArticle.id;
+  const article = { ...currentArticle }; // snapshot so navigation doesn't lose it
+  const tagNames = allTags.map(t => t.name);
+
+  const container = document.getElementById('insightsContent');
+  const { connected } = await Ollama.checkConnection();
+  if (!connected) {
+    showToast('Ollama not running. Start it with: ollama serve');
+    return;
+  }
+
+  // Mark job active
+  window._insightJobs[articleId] = { active: true };
+
+  container.innerHTML = '<div class="insights-stream" id="insightsStream">Generating insights...</div><div class="insights-actions"><button class="btn btn-secondary btn-small" onclick="cancelInsights()">Cancel</button></div>';
+
+  // Run generation - this continues even if the user navigates away
+  _runInsightJob(articleId, article, tagNames);
+}
+
+async function _runInsightJob(articleId, article, tagNames) {
+  const job = window._insightJobs[articleId];
+
+  try {
+    const isAcademic = article.source === 'zotero';
+    const generateFn = isAcademic ? Ollama.generateAcademicInsights : Ollama.generateInsights;
+    const insights = await generateFn(article, tagNames, {
+      onToken(token, full) {
+        if (!job.active) return;
+        // Only update UI if we're still viewing this article
+        const streamEl = document.getElementById('insightsStream');
+        if (streamEl && currentArticle && currentArticle.id === articleId) {
+          streamEl.textContent = full;
+        }
+      }
+    });
+
+    if (!job.active) return; // cancelled
+
+    const model = Ollama.getSettings().model;
+    const insightData = {
+      summary: insights.summary || '',
+      key_points: JSON.stringify(insights.key_points || insights.key_findings || []),
+      suggested_tags: JSON.stringify(insights.suggested_tags || []),
+      methodology: insights.methodology || null,
+      limitations: insights.limitations ? JSON.stringify(insights.limitations) : null,
+      model_used: model
+    };
+
+    // Save to server (always, even if user navigated away)
+    await authFetch(`/api/articles/${articleId}/insights`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(insightData)
+    });
+
+    // Update UI only if user is still on this article
+    if (currentArticle && currentArticle.id === articleId) {
+      renderInsights(insightData);
+    } else {
+      showToast(`Insights ready for "${article.title.substring(0, 40)}..."`);
+    }
+
+  } catch (error) {
+    if (job.active && currentArticle && currentArticle.id === articleId) {
+      const container = document.getElementById('insightsContent');
+      container.innerHTML = `<p style="color: var(--accent);">Failed: ${error.message}</p><button class="btn btn-primary btn-small" onclick="generateArticleInsights()">Retry</button>`;
+    } else if (job.active) {
+      showToast(`Insights failed for "${article.title.substring(0, 40)}..."`);
+    }
+  } finally {
+    delete window._insightJobs[articleId];
+  }
+}
+
+function cancelInsights() {
+  if (currentArticle && window._insightJobs[currentArticle.id]) {
+    window._insightJobs[currentArticle.id].active = false;
+    delete window._insightJobs[currentArticle.id];
+  }
+  document.getElementById('insightsContent').innerHTML = '<button class="btn btn-primary btn-small" onclick="generateArticleInsights()">Generate Insights</button>';
+}
+
+// --- Batch Insight Generation ---
+
+window._batchQueue = null;
+
+async function startBatchInsights() {
+  const { connected } = await Ollama.checkConnection();
+  if (!connected) {
+    showToast('Ollama not running. Start it with: ollama serve');
+    return;
+  }
+
+  // Find articles without insights
+  showToast('Checking which articles need insights...');
+  const articlesWithoutInsights = [];
+
+  for (const article of allArticles) {
+    try {
+      const res = await authFetch(`/api/articles/${article.id}/insights`);
+      const data = await res.json();
+      if (!data || !data.summary) {
+        articlesWithoutInsights.push(article);
+      }
+    } catch {
+      articlesWithoutInsights.push(article);
+    }
+  }
+
+  if (articlesWithoutInsights.length === 0) {
+    showToast('All visible articles already have insights');
+    return;
+  }
+
+  const abortController = new AbortController();
+  window._batchQueue = {
+    articles: articlesWithoutInsights,
+    current: 0,
+    total: articlesWithoutInsights.length,
+    active: true,
+    abortController
+  };
+
+  const progressEl = document.getElementById('batchProgress');
+  progressEl.classList.remove('hidden');
+  updateBatchProgress();
+
+  const tagNames = allTags.map(t => t.name);
+
+  for (let i = 0; i < articlesWithoutInsights.length; i++) {
+    if (!window._batchQueue || !window._batchQueue.active) break;
+
+    window._batchQueue.current = i;
+    updateBatchProgress();
+
+    const article = articlesWithoutInsights[i];
+    try {
+      // Fetch full article content for summarization
+      const res = await authFetch(`/api/articles/${article.id}`);
+      const fullArticle = await res.json();
+
+      const isAcademic = fullArticle.source === 'zotero';
+      const generateFn = isAcademic ? Ollama.generateAcademicInsights : Ollama.generateInsights;
+      const insights = await generateFn(fullArticle, tagNames, {
+        signal: abortController.signal
+      });
+
+      if (!window._batchQueue || !window._batchQueue.active) break;
+
+      const model = Ollama.getSettings().model;
+      await authFetch(`/api/articles/${article.id}/insights`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          summary: insights.summary || '',
+          key_points: JSON.stringify(insights.key_points || insights.key_findings || []),
+          suggested_tags: JSON.stringify(insights.suggested_tags || []),
+          methodology: insights.methodology || null,
+          limitations: insights.limitations ? JSON.stringify(insights.limitations) : null,
+          model_used: model
+        })
+      });
+    } catch (error) {
+      if (error.name === 'AbortError') break;
+      // Log but continue with next article
+      console.warn(`Batch insight failed for "${article.title}":`, error.message);
+    }
+  }
+
+  if (window._batchQueue) {
+    const completed = window._batchQueue.active ? window._batchQueue.total : window._batchQueue.current;
+    showToast(`Batch complete: ${completed}/${window._batchQueue.total} articles summarized`);
+  }
+  window._batchQueue = null;
+  document.getElementById('batchProgress').classList.add('hidden');
+}
+
+function cancelBatchInsights() {
+  if (window._batchQueue) {
+    window._batchQueue.active = false;
+    window._batchQueue.abortController.abort();
+    showToast('Batch generation cancelled');
+  }
+}
+
+function updateBatchProgress() {
+  if (!window._batchQueue) return;
+  const { current, total } = window._batchQueue;
+  document.getElementById('batchProgressText').textContent = `Generating insights: ${current + 1}/${total}`;
+  document.getElementById('batchProgressFill').style.width = `${((current + 1) / total) * 100}%`;
+}
+
+function renderInsights(data) {
+  const container = document.getElementById('insightsContent');
+  let html = '';
+
+  if (data.summary) {
+    html += `<div class="insight-summary"><div class="insight-label">Summary</div><p>${escapeHtml(data.summary)}</p></div>`;
+  }
+
+  try {
+    const points = JSON.parse(data.key_points || '[]');
+    if (points.length) {
+      html += `<div class="insight-keypoints"><div class="insight-label">Key Points</div><ul>${points.map(p => `<li>${escapeHtml(p)}</li>`).join('')}</ul></div>`;
+    }
+  } catch { /* ignore parse errors */ }
+
+  try {
+    const tags = JSON.parse(data.suggested_tags || '[]');
+    if (tags.length) {
+      const existingTags = currentArticle.tags ? currentArticle.tags.split(',') : [];
+      const newTags = tags.filter(t => !existingTags.includes(t));
+      if (newTags.length) {
+        html += `<div class="insight-tags"><div class="insight-label">Suggested Tags</div>${newTags.map(t =>
+          `<span class="suggested-tag" onclick="applySuggestedTag(${currentArticle.id},'${escapeJsString(t)}')">${escapeHtml(t)}</span>`
+        ).join('')}</div>`;
+      }
+    }
+  } catch { /* ignore parse errors */ }
+
+  if (data.methodology) {
+    html += `<div class="insight-methodology"><div class="insight-label">Methodology</div><p>${escapeHtml(data.methodology)}</p></div>`;
+  }
+
+  try {
+    const limitations = JSON.parse(data.limitations || '[]');
+    if (limitations.length && !(limitations.length === 1 && limitations[0] === 'Not discussed')) {
+      html += `<div class="insight-limitations"><div class="insight-label">Limitations</div><ul>${limitations.map(l => `<li>${escapeHtml(l)}</li>`).join('')}</ul></div>`;
+    }
+  } catch { /* ignore */ }
+
+  if (data.model_used) {
+    html += `<div style="font-size:11px;color:var(--text-secondary);margin-top:8px;">Generated by ${escapeHtml(data.model_used)}</div>`;
+  }
+
+  html += '<div class="insights-actions"><button class="btn btn-secondary btn-small" onclick="generateArticleInsights()">Regenerate</button></div>';
+  container.innerHTML = html;
+}
+
+async function applySuggestedTag(articleId, tagName) {
+  try {
+    await authFetch(`/api/articles/${articleId}/tags`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ tag: tagName })
+    });
+    showToast(`Tag "${tagName}" applied`);
+    loadArticles();
+    loadTags();
+    if (currentArticle && currentArticle.id === articleId) {
+      openReader(articleId);
+    }
+  } catch {
+    showToast('Failed to apply tag');
+  }
+}
+
+async function loadInsights(articleId) {
+  const container = document.getElementById('insightsContent');
+
+  // If a job is running in background for this article, show streaming UI
+  if (window._insightJobs[articleId]) {
+    container.innerHTML = '<div class="insights-stream" id="insightsStream">Generating insights (in progress)...</div><div class="insights-actions"><button class="btn btn-secondary btn-small" onclick="cancelInsights()">Cancel</button></div>';
+    return;
+  }
+
+  try {
+    const res = await authFetch(`/api/articles/${articleId}/insights`);
+    const data = await res.json();
+    if (data && data.summary) {
+      renderInsights(data);
+    } else {
+      container.innerHTML = '<button class="btn btn-primary btn-small" onclick="generateArticleInsights()">Generate Insights</button>';
+    }
+  } catch {
+    container.innerHTML = '<button class="btn btn-primary btn-small" onclick="generateArticleInsights()">Generate Insights</button>';
+  }
+}
+
+// --- Range Vibe ---
+
+window._lastVibeResult = null;
+
+async function runRangeVibe(days, startTs, endTs) {
+  const resultDiv = document.getElementById('rangeVibeResult');
+  const { connected } = await Ollama.checkConnection();
+  if (!connected) {
+    showToast('Ollama not running. Start it with: ollama serve');
+    return;
+  }
+
+  const now = Date.now();
+  if (days) {
+    endTs = now;
+    startTs = now - (days * 24 * 60 * 60 * 1000);
+  }
+
+  window._lastVibeResult = null;
+  resultDiv.style.display = 'block';
+  resultDiv.innerHTML = '<div class="vibe-meta">Loading articles...</div>';
+
+  try {
+    const res = await authFetch(`/api/articles/range?start=${startTs}&end=${endTs}`);
+    const articles = await res.json();
+
+    if (articles.length === 0) {
+      resultDiv.innerHTML = '<div class="vibe-meta">No articles saved in this period.</div>';
+      return;
+    }
+
+    const rangeLabel = days
+      ? `in the last ${days} days`
+      : `from ${new Date(startTs).toLocaleDateString()} to ${new Date(endTs).toLocaleDateString()}`;
+
+    const dateTitle = days
+      ? `Last ${days} days`
+      : `${new Date(startTs).toLocaleDateString()} - ${new Date(endTs).toLocaleDateString()}`;
+
+    resultDiv.innerHTML = `<div class="vibe-meta">${articles.length} articles ${rangeLabel}</div><div id="vibeStream" class="insights-stream">Analyzing reading patterns...</div>`;
+
+    let vibeSummary = '';
+    await Ollama.generateRangeVibe(articles, rangeLabel, {
+      onToken(token, full) {
+        document.getElementById('vibeStream').textContent = full;
+      },
+      onDone(full) {
+        vibeSummary = full;
+        document.getElementById('vibeStream').textContent = full;
+      }
+    });
+
+    // Research themes analysis
+    resultDiv.innerHTML += '<div id="themeStream" class="insights-stream" style="margin-top:12px;">Analyzing research themes...</div>';
+    let themesData = null;
+    try {
+      themesData = await Ollama.generateResearchThemes(articles, rangeLabel, {
+        onToken(token, full) {
+          document.getElementById('themeStream').textContent = full;
+        }
+      });
+      renderResearchThemes(themesData, resultDiv);
+    } catch {
+      // Theme analysis is bonus — don't fail the whole vibe
+    }
+
+    // Store result for saving
+    window._lastVibeResult = {
+      title: `Range Vibe: ${dateTitle}`,
+      summary: vibeSummary,
+      themes: themesData,
+      articleCount: articles.length,
+      rangeLabel
+    };
+
+    // Add save button
+    resultDiv.innerHTML += '<div class="vibe-save-row"><button class="btn btn-primary btn-small" onclick="saveRangeVibe()">Save to Library</button></div>';
+  } catch (error) {
+    resultDiv.innerHTML = `<div class="vibe-meta" style="color:var(--accent);">Error: ${error.message}</div>`;
+  }
+}
+
+async function saveRangeVibe() {
+  if (!window._lastVibeResult) return;
+
+  const { title, summary, themes, articleCount, rangeLabel } = window._lastVibeResult;
+
+  // Build content with formatted sections
+  let content = `<h2>Reading Patterns</h2>\n<p>${escapeHtml(summary)}</p>\n`;
+  content += `<p class="vibe-meta">${articleCount} articles ${escapeHtml(rangeLabel)}</p>\n`;
+
+  if (themes) {
+    if (themes.themes && themes.themes.length) {
+      content += '<h2>Research Themes</h2>\n';
+      for (const t of themes.themes) {
+        content += `<h3>${escapeHtml(t.name)}</h3>\n<p>${escapeHtml(t.description || '')}</p>\n`;
+        if (t.items && t.items.length) {
+          content += '<ul>' + t.items.map(i => `<li>${escapeHtml(i)}</li>`).join('') + '</ul>\n';
+        }
+      }
+    }
+    if (themes.connections && themes.connections.length) {
+      content += '<h2>Connections</h2>\n<ul>' + themes.connections.map(c => `<li>${escapeHtml(c)}</li>`).join('') + '</ul>\n';
+    }
+    if (themes.gaps && themes.gaps.length) {
+      content += '<h2>Gaps</h2>\n<ul>' + themes.gaps.map(g => `<li>${escapeHtml(g)}</li>`).join('') + '</ul>\n';
+    }
+  }
+
+  try {
+    await authFetch('/api/articles', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        source: 'vibe',
+        title,
+        content,
+        excerpt: summary.substring(0, 200)
+      })
+    });
+    showToast('Range Vibe saved to library');
+    window._lastVibeResult = null;
+    loadArticles();
+  } catch (error) {
+    showToast('Failed to save: ' + error.message);
+  }
+}
+
+function renderResearchThemes(data, container) {
+  const themeStream = document.getElementById('themeStream');
+  if (!themeStream) return;
+
+  let html = '<div class="research-themes">';
+
+  if (data.themes && data.themes.length) {
+    html += '<h4 style="margin-bottom:8px;">Research Themes</h4>';
+    html += data.themes.map(t => `
+      <div class="theme-cluster">
+        <h4>${escapeHtml(t.name)}</h4>
+        <p>${escapeHtml(t.description || '')}</p>
+        ${t.items && t.items.length ? `<ul>${t.items.map(i => `<li>${escapeHtml(i)}</li>`).join('')}</ul>` : ''}
+      </div>
+    `).join('');
+  }
+
+  if (data.connections && data.connections.length) {
+    html += `<div class="theme-connections"><h4>Connections</h4><ul>${data.connections.map(c => `<li>${escapeHtml(c)}</li>`).join('')}</ul></div>`;
+  }
+
+  if (data.gaps && data.gaps.length) {
+    html += `<div class="theme-gaps"><h4>Gaps</h4><ul>${data.gaps.map(g => `<li>${escapeHtml(g)}</li>`).join('')}</ul></div>`;
+  }
+
+  html += '</div>';
+  themeStream.outerHTML = html;
+}
+
+// --- Fetch Full Text ---
+
+async function fetchFullText() {
+  if (!currentArticle) return;
+
+  const row = document.getElementById('fetchFullTextRow');
+  row.innerHTML = '<span class="fetch-fulltext-status">Fetching full text...</span>';
+
+  try {
+    const res = await authFetch(`/api/articles/${currentArticle.id}/fetch-fulltext`, {
+      method: 'POST'
+    });
+
+    if (!res.ok) {
+      const err = await res.json();
+      let msg = escapeHtml(err.error);
+      if (err.attempts && err.attempts.length) {
+        msg += '<br><small style="color:var(--text-secondary);">' + err.attempts.map(a => escapeHtml(a)).join('<br>') + '</small>';
+      }
+      row.innerHTML = `<span class="fetch-fulltext-status">${msg}</span>
+        <button class="btn btn-secondary btn-small" onclick="fetchFullText()">Retry</button>
+        <label class="btn btn-primary btn-small upload-pdf-btn">Upload PDF<input type="file" accept=".pdf" onchange="uploadPdf(this)" style="display:none;" /></label>`;
+      return;
+    }
+
+    const result = await res.json();
+    const methodLabels = {
+      unpaywall_html: 'Unpaywall (Open Access)',
+      unpaywall_pdf: 'Unpaywall PDF (Open Access)',
+      semantic_scholar_pdf: 'Semantic Scholar (Open Access)',
+      doi_direct: 'Publisher page (DOI)',
+      zotero_fulltext: 'Zotero indexed text',
+      zotero_pdf: 'Zotero PDF attachment'
+    };
+
+    row.innerHTML = `<span class="fetch-fulltext-status" style="color: green;">Full text retrieved via ${methodLabels[result.method] || result.method} (${result.wordCount} words, ${result.readingTime} min read)</span>`;
+    showToast('Full text fetched successfully');
+
+    // Reload the article to show the new content
+    openReader(currentArticle.id);
+  } catch (error) {
+    row.innerHTML = `<span class="fetch-fulltext-status" style="color:var(--accent);">Failed: ${escapeHtml(error.message)}</span><button class="btn btn-secondary btn-small" onclick="fetchFullText()" style="margin-left:8px;">Retry</button>`;
+  }
+}
+
+function cleanPdfText(text) {
+  // Conservative line-by-line cleanup: only remove clear artifacts, never cut article content
+  let lines = text.split('\n');
+
+  lines = lines.filter(line => {
+    const trimmed = line.trim();
+    if (!trimmed) return true;
+    // Standalone page numbers
+    if (/^\d{1,4}$/.test(trimmed)) return false;
+    // Running headers/footers: "220 N. KERSSENS" pattern
+    if (/^\d{1,4}\s+[A-Z]\.\s+[A-Z]/.test(trimmed) && trimmed.length < 60) return false;
+    // DOI / URL-only lines
+    if (/^https?:\/\/doi\.org/i.test(trimmed)) return false;
+    // Citation metadata (kept — useful for reference)
+    if (/^Full Terms\s*(& |and )/i.test(trimmed)) return false;
+    if (/^Submit your article/i.test(trimmed)) return false;
+    if (/^(Article views|View related|View Crossmark|Citing articles|View citing)/i.test(trimmed)) return false;
+    if (/^Published online:/i.test(trimmed)) return false;
+    // Contact/copyright footer
+    if (/^CONTACT\s+\w/i.test(trimmed)) return false;
+    if (/^©\s*\d{4}\s*The Author/i.test(trimmed)) return false;
+    if (/^This is an Open Access article distributed/i.test(trimmed)) return false;
+    if (/permits non-commercial re-use, distribution/i.test(trimmed)) return false;
+    if (/provided the original work is properly cited/i.test(trimmed)) return false;
+    return true;
+  });
+
+  // Consolidate runs of 3+ blank lines down to 2
+  let result = [];
+  let blankCount = 0;
+  for (const line of lines) {
+    if (!line.trim()) {
+      blankCount++;
+      if (blankCount <= 2) result.push(line);
+    } else {
+      blankCount = 0;
+      result.push(line);
+    }
+  }
+
+  return result.join('\n').trim();
+}
+
+async function uploadPdf(input) {
+  if (!currentArticle || !input.files.length) return;
+
+  const file = input.files[0];
+  if (!file.name.endsWith('.pdf')) {
+    showToast('Please select a PDF file');
+    return;
+  }
+
+  const row = document.getElementById('fetchFullTextRow');
+  row.innerHTML = `<span class="fetch-fulltext-status">Extracting text from ${escapeHtml(file.name)}...</span>`;
+
+  try {
+    // Extract text client-side using pdf.js
+    const arrayBuffer = await file.arrayBuffer();
+    const pdf = await pdfjsLib.getDocument({ data: arrayBuffer }).promise;
+    let fullText = '';
+
+    for (let i = 1; i <= pdf.numPages; i++) {
+      const page = await pdf.getPage(i);
+      const textContent = await page.getTextContent();
+      const pageText = textContent.items.map(item => item.str).join(' ');
+      fullText += pageText + '\n\n';
+    }
+
+    fullText = cleanPdfText(fullText);
+    if (fullText.length < 100) {
+      row.innerHTML = `<span class="fetch-fulltext-status" style="color:var(--accent);">PDF text extraction returned too little text (${fullText.length} chars). Is this a scanned PDF?</span>
+        <label class="btn btn-secondary btn-small upload-pdf-btn">Try Another<input type="file" accept=".pdf" onchange="uploadPdf(this)" style="display:none;" /></label>`;
+      return;
+    }
+
+    row.innerHTML = `<span class="fetch-fulltext-status">Extracted ${fullText.split(/\s+/).length} words from ${pdf.numPages} pages. Saving...</span>`;
+
+    // Send extracted text to server
+    const content = `<div class="extracted-text">${escapeHtml(fullText).replace(/\n\n/g, '</p><p>').replace(/\n/g, '<br>')}</div>`;
+    const res = await authFetch(`/api/articles/${currentArticle.id}/upload-pdf`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text: fullText, content })
+    });
+
+    if (!res.ok) {
+      const err = await res.json();
+      row.innerHTML = `<span class="fetch-fulltext-status" style="color:var(--accent);">${escapeHtml(err.error)}</span>
+        <label class="btn btn-secondary btn-small upload-pdf-btn">Retry Upload<input type="file" accept=".pdf" onchange="uploadPdf(this)" style="display:none;" /></label>`;
+      return;
+    }
+
+    const result = await res.json();
+    row.innerHTML = `<span class="fetch-fulltext-status" style="color: green;">Full text extracted from PDF (${result.wordCount} words, ${result.readingTime} min read)</span>`;
+    showToast('PDF text extracted successfully');
+    openReader(currentArticle.id);
+  } catch (error) {
+    row.innerHTML = `<span class="fetch-fulltext-status" style="color:var(--accent);">Extraction failed: ${escapeHtml(error.message)}</span>
+      <label class="btn btn-secondary btn-small upload-pdf-btn">Retry Upload<input type="file" accept=".pdf" onchange="uploadPdf(this)" style="display:none;" /></label>`;
+  }
+}
+
+// --- Zotero ---
+
+function capitalize(s) {
+  return s.charAt(0).toUpperCase() + s.slice(1);
+}
+
+async function openZoteroModal() {
+  const modal = document.getElementById('zoteroModal');
+  modal.classList.remove('hidden');
+
+  // Check if already configured
+  try {
+    const res = await authFetch('/api/zotero/settings');
+    const settings = await res.json();
+    if (settings.configured) {
+      document.getElementById('zoteroUserId').value = settings.userId || '';
+      document.getElementById('zoteroApiKey').value = '••••••••';
+      document.getElementById('zoteroDisconnectBtn').style.display = '';
+      document.getElementById('zoteroImport').style.display = '';
+      document.getElementById('zoteroConnectionStatus').textContent = 'Connected';
+      document.getElementById('zoteroConnectionStatus').className = 'ollama-connection-msg success';
+      loadZoteroCollections();
+    } else {
+      document.getElementById('zoteroImport').style.display = 'none';
+      document.getElementById('zoteroDisconnectBtn').style.display = 'none';
+    }
+  } catch {
+    // first time, show setup
+  }
+}
+
+async function testZoteroConnection() {
+  const status = document.getElementById('zoteroConnectionStatus');
+  status.textContent = 'Testing...';
+  status.className = 'ollama-connection-msg';
+
+  const userId = document.getElementById('zoteroUserId').value.trim();
+  const apiKey = document.getElementById('zoteroApiKey').value.trim();
+
+  if (!userId || !apiKey || apiKey === '••••••••') {
+    status.textContent = 'Enter your User ID and API key first.';
+    status.className = 'ollama-connection-msg error';
+    return;
+  }
+
+  // Save temporarily to test
+  try {
+    await authFetch('/api/zotero/settings', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ apiKey, userId })
+    });
+
+    const res = await authFetch('/api/zotero/test', { method: 'POST' });
+    const data = await res.json();
+
+    if (data.connected) {
+      status.textContent = 'Connected successfully!';
+      status.className = 'ollama-connection-msg success';
+    } else {
+      status.textContent = 'Connection failed: ' + (data.error || 'Unknown error');
+      status.className = 'ollama-connection-msg error';
+    }
+  } catch (error) {
+    status.textContent = 'Connection failed: ' + error.message;
+    status.className = 'ollama-connection-msg error';
+  }
+}
+
+async function saveZoteroSettings() {
+  const userId = document.getElementById('zoteroUserId').value.trim();
+  const apiKey = document.getElementById('zoteroApiKey').value.trim();
+
+  if (!userId || !apiKey || apiKey === '••••••••') {
+    showToast('Enter User ID and API key');
+    return;
+  }
+
+  try {
+    await authFetch('/api/zotero/settings', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ apiKey, userId })
+    });
+    showToast('Zotero settings saved');
+    document.getElementById('zoteroImport').style.display = '';
+    document.getElementById('zoteroDisconnectBtn').style.display = '';
+    loadZoteroCollections();
+  } catch (error) {
+    showToast('Failed to save: ' + error.message);
+  }
+}
+
+async function disconnectZotero() {
+  if (!confirm('Disconnect Zotero? Imported articles will remain.')) return;
+  try {
+    await authFetch('/api/zotero/settings', { method: 'DELETE' });
+    document.getElementById('zoteroUserId').value = '';
+    document.getElementById('zoteroApiKey').value = '';
+    document.getElementById('zoteroImport').style.display = 'none';
+    document.getElementById('zoteroDisconnectBtn').style.display = 'none';
+    document.getElementById('zoteroConnectionStatus').textContent = '';
+    showToast('Zotero disconnected');
+  } catch (error) {
+    showToast('Failed: ' + error.message);
+  }
+}
+
+async function loadZoteroCollections() {
+  const select = document.getElementById('zoteroCollectionSelect');
+  select.innerHTML = '<option value="">Loading...</option>';
+  try {
+    const res = await authFetch('/api/zotero/collections');
+    const collections = await res.json();
+    select.innerHTML = '<option value="">Select a collection...</option>' +
+      collections.map(c => `<option value="${c.key}">${escapeHtml(c.name)} (${c.numItems})</option>`).join('');
+  } catch {
+    select.innerHTML = '<option value="">Failed to load collections</option>';
+  }
+}
+
+async function previewZoteroByDate() {
+  const start = document.getElementById('zoteroStartDate').value;
+  const end = document.getElementById('zoteroEndDate').value;
+  if (!start || !end) { showToast('Select both dates'); return; }
+  await previewZoteroItems('/api/zotero/preview/daterange', { startDate: start, endDate: end });
+}
+
+async function previewZoteroByCollection() {
+  const key = document.getElementById('zoteroCollectionSelect').value;
+  if (!key) { showToast('Select a collection'); return; }
+  await previewZoteroItems('/api/zotero/preview/collection', { collectionKey: key });
+}
+
+async function previewZoteroBySearch() {
+  const query = document.getElementById('zoteroSearchInput').value.trim();
+  if (!query) { showToast('Enter a search query'); return; }
+  await previewZoteroItems('/api/zotero/preview/search', { query });
+}
+
+async function previewZoteroItems(endpoint, body) {
+  const resultsDiv = document.getElementById('zoteroPreviewResults');
+  const listDiv = document.getElementById('zoteroPreviewList');
+  const countSpan = document.getElementById('zoteroPreviewCount');
+
+  resultsDiv.style.display = '';
+  listDiv.innerHTML = '<div style="padding:12px;color:var(--text-secondary);">Loading from Zotero...</div>';
+
+  try {
+    const res = await authFetch(endpoint, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body)
+    });
+    const items = await res.json();
+
+    if (items.error) throw new Error(items.error);
+
+    zoteroPreviewItems = items;
+    countSpan.textContent = `${items.length} item(s) found`;
+    document.getElementById('zoteroSelectAll').checked = true;
+
+    if (items.length === 0) {
+      listDiv.innerHTML = '<div style="padding:12px;color:var(--text-secondary);">No items found.</div>';
+      return;
+    }
+
+    listDiv.innerHTML = items.map((item, i) => {
+      const authors = (item.creators || [])
+        .filter(c => c.creatorType === 'author')
+        .map(c => `${c.firstName || ''} ${c.lastName || ''}`.trim())
+        .join(', ');
+      return `
+        <div class="zotero-preview-item">
+          <input type="checkbox" checked data-index="${i}" />
+          <div class="zotero-item-info">
+            <div class="zotero-item-title">${escapeHtml(item.title || 'Untitled')}</div>
+            <div class="zotero-item-meta">${escapeHtml(authors)}${item.date ? ` (${item.date})` : ''}${item.publicationTitle ? ` — ${escapeHtml(item.publicationTitle)}` : ''}</div>
+          </div>
+          <span class="zotero-item-type">${item.itemType || ''}</span>
+        </div>
+      `;
+    }).join('');
+  } catch (error) {
+    listDiv.innerHTML = `<div style="padding:12px;color:var(--accent);">Error: ${error.message}</div>`;
+  }
+}
+
+async function importSelectedZotero() {
+  const checkboxes = document.querySelectorAll('.zotero-preview-item input[type="checkbox"]:checked');
+  const selectedKeys = Array.from(checkboxes).map(cb => zoteroPreviewItems[parseInt(cb.dataset.index)].key);
+
+  if (selectedKeys.length === 0) {
+    showToast('No items selected');
+    return;
+  }
+
+  const statusDiv = document.getElementById('zoteroImportStatus');
+  const importBtn = document.getElementById('zoteroImportBtn');
+  statusDiv.style.display = '';
+  statusDiv.textContent = `Importing ${selectedKeys.length} item(s)...`;
+  importBtn.disabled = true;
+  importBtn.textContent = 'Importing...';
+
+  try {
+    const res = await authFetch('/api/zotero/import/selected', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ keys: selectedKeys })
+    });
+    const result = await res.json();
+
+    if (result.error) throw new Error(result.error);
+
+    let parts = [];
+    if (result.imported.length) parts.push(`${result.imported.length} imported`);
+    if (result.skipped.length) parts.push(`${result.skipped.length} skipped`);
+    if (result.failed.length) parts.push(`${result.failed.length} failed`);
+    const status = parts.join(' · ');
+    statusDiv.textContent = status;
+
+    // Show details for failures
+    if (result.failed.length) {
+      statusDiv.innerHTML += '<ul class="zotero-fail-list">' +
+        result.failed.map(f => `<li>"${escapeHtml(f.title)}": ${escapeHtml(f.error)}</li>`).join('') +
+        '</ul>';
+    }
+
+    showToast(status);
+    loadArticles();
+    loadTags();
+  } catch (error) {
+    statusDiv.textContent = 'Import failed: ' + error.message;
+    showToast('Import failed: ' + error.message);
+  } finally {
+    importBtn.disabled = false;
+    importBtn.textContent = 'Import Selected';
+  }
+}

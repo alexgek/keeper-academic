@@ -1,0 +1,100 @@
+# Keeper
+
+A self-hosted read-later app with academic reading features — a Pocket
+replacement that also knows what a DOI is.
+
+Save web articles and read them in a clean reader; import papers from Zotero
+with their metadata and full text; and generate summaries with a local LLM that
+never sends your reading to a cloud service. Runs on Cloudflare Workers' free
+tier, or entirely on your own machine.
+
+Built for researchers who want their reading list and their literature in one
+searchable place.
+
+## Features
+
+**Reading**
+- Save any URL — content extracted with Mozilla Readability into a clean,
+  distraction-free reader
+- Full-text search across titles, content, authors and sources (SQLite FTS5)
+- Tags, favourites and archive
+- Graceful fallback when a site blocks extraction: the URL, title and source
+  are still saved, so nothing is lost
+
+**Academic**
+- Import from Zotero by date range, collection or search, with a preview step
+  and de-duplication
+- Academic metadata: DOI, authors, publication, item type, abstract
+- Reading status tracking — unread / reading / read / reviewed
+- Full-text retrieval for papers via Unpaywall, DOI resolution, Semantic
+  Scholar and Zotero, with browser-side PDF upload as the reliable fallback
+
+**AI (local, private, free)**
+- Per-article summaries, key points and suggested tags
+- A separate academic prompt for papers — methodology, key findings,
+  limitations, relevance
+- Batch processing with progress and cancellation
+- **Range Vibe**: an analysis of what you've been reading over a period —
+  topic clusters, connections across themes, and gaps
+- All inference runs against [Ollama](https://ollama.com) on your own machine.
+  Article text goes from your browser straight to `localhost`; the server never
+  sees it, and there are no API keys or usage costs.
+
+**Everywhere**
+- Responsive UI with a dedicated mobile save page
+- PWA with Android share-target support
+- Chrome and Firefox extensions, plus a bookmarklet
+- Dark and light themes
+
+## Setup
+
+See **[SETUP.md](SETUP.md)** for step-by-step instructions covering both
+deployment options.
+
+The fastest way, if you have [Claude Code](https://claude.com/claude-code):
+clone this repository, open it in Claude Code, and say *"Read SETUP.md and set
+up Keeper for me."*
+
+To try it locally without any account:
+
+```bash
+npm install
+npx wrangler d1 migrations apply keeper-db --local
+npx wrangler dev          # http://localhost:8787
+```
+
+## Your data
+
+One deployment serves one person. There is no multi-user mode, no shared
+storage, and no telemetry.
+
+Your articles live in a Cloudflare D1 database in your own account (or in a
+local SQLite file). Zotero credentials are stored in that same database, not in
+your browser. The API is protected by a single token you generate yourself; if
+you don't set one, authentication is disabled entirely, which is fine for local
+development and not fine for a deployed instance.
+
+## Architecture
+
+Vanilla JavaScript frontend with **no build step** — files in `public/` are
+served exactly as written, so any change is one `wrangler deploy` away from
+being live.
+
+```
+src/          Worker: Hono router, D1 access, content extraction, Zotero client
+public/       Frontend: HTML, CSS, JS, served as static assets
+migrations/   D1 schema migrations
+extensions/   Chrome and Firefox browser extensions
+```
+
+- **Runtime**: Cloudflare Workers + [Hono](https://hono.dev)
+- **Database**: Cloudflare D1 (SQLite) with FTS5 full-text search
+- **Extraction**: `linkedom` + `@mozilla/readability`
+- **AI**: Ollama, called client-side
+
+[CLAUDE.md](CLAUDE.md) documents the architecture in depth, along with the
+Workers-specific constraints worth knowing before you change anything.
+
+## License
+
+MIT — see [LICENSE](LICENSE).

@@ -1,0 +1,82 @@
+# Keeper Firefox Extension
+
+This extension allows you to save articles directly to your Keeper library from any webpage.
+
+## Features
+
+- One-click save from toolbar button
+- Add tags while saving
+- Popup interface for quick access
+- Configurable server URL
+- Works with self-hosted Keeper instances
+
+## Installation
+
+### For Development/Testing
+
+1. Open Firefox
+2. Navigate to `about:debugging`
+3. Click "This Firefox" in the sidebar
+4. Click "Load Temporary Add-on"
+5. Navigate to this folder and select `manifest.json`
+
+The extension will be loaded temporarily and will remain until you restart Firefox.
+
+### Creating PNG Icons
+
+The extension needs PNG icons. You can create them from the SVG:
+
+**Using ImageMagick (if installed):**
+```bash
+convert -background none icon.svg -resize 48x48 icon.png
+convert -background none icon.svg -resize 96x96 icon@2x.png
+```
+
+**Or use any online SVG to PNG converter:**
+- Go to https://cloudconvert.com/svg-to-png
+- Upload `icon.svg`
+- Convert to 48x48 (save as `icon.png`)
+- Convert to 96x96 (save as `icon@2x.png`)
+
+**Or use a simple placeholder:**
+Create a 48x48 red square PNG as a placeholder icon.
+
+## Usage
+
+### Quick Save
+1. Click the Keeper icon in the toolbar
+2. Optionally add tags (comma-separated)
+3. Click "Save Article"
+
+### Configure Server URL
+1. Click the Keeper icon
+2. Click "Settings" at the bottom
+3. Enter your Keeper server URL (e.g. https://keeper.your-subdomain.workers.dev) and your access token
+4. Click "Save Settings"
+
+## Requirements
+
+- Firefox 57 or higher
+- A running Keeper instance (deployed to Cloudflare Workers, or `npx wrangler dev` at http://localhost:8787)
+
+## Permissions
+
+The extension requires:
+- `activeTab`: To access the current page URL
+- `storage`: To save server URL preferences
+
+## Troubleshooting
+
+**"Failed to save" error:**
+- Make sure Keeper server is running
+- Check the server URL in settings
+- Verify the server is accessible from your browser
+
+**"Article already exists" message:**
+- The URL is already in your Keeper library
+- This is normal and not an error
+
+**Extension not working:**
+- Check browser console for errors (Ctrl+Shift+J)
+- Verify manifest.json is valid
+- Make sure all files are in the correct location

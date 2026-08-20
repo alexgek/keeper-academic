@@ -1,0 +1,326 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#e8453c">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Keeper">
+  <title>Keeper - Your Article Library</title>
+  <link rel="manifest" href="/manifest.json">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div class="app">
+    <aside class="sidebar">
+      <div class="sidebar-header">
+        <h1>Keeper</h1>
+      </div>
+
+      <div class="add-article">
+        <div class="add-article-row">
+          <input type="url" id="urlInput" placeholder="Add URL to save..." />
+          <button id="addBtn" class="btn btn-primary">Add</button>
+        </div>
+        <input type="text" id="addTagsInput" placeholder="Tags (comma-separated)" />
+      </div>
+
+      <nav class="nav">
+        <a href="#" class="nav-item active" data-view="unread">
+          <span class="nav-icon">📚</span>
+          <span>My List</span>
+          <span class="count" id="unreadCount">0</span>
+        </a>
+        <a href="#" class="nav-item" data-view="favorites">
+          <span class="nav-icon">⭐</span>
+          <span>Favorites</span>
+          <span class="count" id="favCount">0</span>
+        </a>
+        <a href="#" class="nav-item" data-view="archive">
+          <span class="nav-icon">📦</span>
+          <span>Archive</span>
+          <span class="count" id="archiveCount">0</span>
+        </a>
+      </nav>
+
+      <div class="tags-section">
+        <h3>Tags</h3>
+        <div id="tagsList" class="tags-list"></div>
+      </div>
+
+      <div class="source-filters">
+        <div class="source-filter-row">
+          <button class="source-filter-btn active" data-source="">All</button>
+          <button class="source-filter-btn" data-source="web">Web</button>
+          <button class="source-filter-btn" data-source="zotero">Zotero</button>
+          <button class="source-filter-btn" data-source="vibe">Vibes</button>
+        </div>
+      </div>
+
+      <div id="batchProgress" class="batch-progress hidden">
+        <div class="batch-progress-text" id="batchProgressText"></div>
+        <div class="batch-progress-bar"><div class="batch-progress-fill" id="batchProgressFill"></div></div>
+        <button class="btn btn-secondary btn-small" onclick="cancelBatchInsights()">Cancel</button>
+      </div>
+
+      <div class="sidebar-footer">
+        <div class="sidebar-footer-row">
+          <button id="rangeVibeBtn" class="btn btn-secondary btn-small">Range Vibe</button>
+          <button id="batchInsightsBtn" class="btn btn-secondary btn-small">Batch Summarize</button>
+        </div>
+        <div class="sidebar-footer-row">
+          <button id="importBtn" class="btn btn-secondary btn-small">Import</button>
+          <button id="zoteroBtn" class="btn btn-secondary btn-small">Zotero</button>
+          <button id="ollamaSettingsBtn" class="btn btn-secondary btn-small">AI Settings</button>
+        </div>
+      </div>
+    </aside>
+
+    <div class="sidebar-backdrop" id="sidebarBackdrop"></div>
+
+    <main class="main-content">
+      <div class="toolbar">
+        <button class="hamburger-btn" id="hamburgerBtn" aria-label="Open menu">&#9776;</button>
+        <div class="search-box">
+          <input type="search" id="searchInput" placeholder="Search articles..." />
+        </div>
+        <div class="view-toggle">
+          <button class="view-btn active" data-layout="list">List</button>
+          <button class="view-btn" data-layout="grid">Grid</button>
+        </div>
+      </div>
+
+      <div id="articlesList" class="articles-list list-view"></div>
+    </main>
+
+    <div id="readerPanel" class="reader-panel hidden">
+      <div class="reader-header">
+        <button id="closeReader" class="btn btn-icon">←</button>
+        <div class="reader-actions">
+          <select id="readingStatusSelect" class="reading-status-select" title="Reading status">
+            <option value="unread">Unread</option>
+            <option value="reading">Reading</option>
+            <option value="read">Read</option>
+            <option value="reviewed">Reviewed</option>
+          </select>
+          <button id="favoriteBtn" class="btn btn-icon" title="Favorite">⭐</button>
+          <button id="archiveBtn" class="btn btn-icon" title="Archive">📦</button>
+          <button id="deleteBtn" class="btn btn-icon" title="Delete">🗑️</button>
+          <a id="originalLink" class="btn btn-icon" title="Open original" target="_blank">🔗</a>
+        </div>
+      </div>
+      <div class="reader-content">
+        <div class="reader-meta">
+          <h1 id="readerTitle"></h1>
+          <div class="reader-info">
+            <span id="readerSourceBadge" class="source-badge" style="display:none;"></span>
+            <span id="readerAuthor"></span>
+            <span id="readerSite"></span>
+            <span id="readerTime"></span>
+          </div>
+          <div id="readerAcademicMeta" class="academic-meta" style="display:none;">
+            <span id="readerDoi"></span>
+            <span id="readerPublication"></span>
+            <span id="readerItemType"></span>
+          </div>
+          <div id="fetchFullTextRow" style="display:none; margin-top: 8px;"></div>
+        </div>
+        <div id="readerTags" class="reader-tags"></div>
+
+        <div id="insightsSection" class="insights-section">
+          <div class="insights-header">
+            <h3>AI Insights</h3>
+            <span id="ollamaStatus" class="ollama-status" title="Ollama connection status"></span>
+          </div>
+          <div id="insightsContent" class="insights-content">
+            <button id="generateInsightsBtn" class="btn btn-primary btn-small">Generate Insights</button>
+          </div>
+        </div>
+
+        <div id="readerBody" class="reader-body"></div>
+      </div>
+    </div>
+  </div>
+
+  <div id="modal" class="modal hidden">
+    <div class="modal-content">
+      <h2>Import from Pocket</h2>
+      <p>Export your Pocket data as CSV or HTML, then paste the content below:</p>
+      <div class="import-type-selector">
+        <label>
+          <input type="radio" name="importType" value="csv" checked>
+          CSV Format
+        </label>
+        <label>
+          <input type="radio" name="importType" value="html">
+          HTML Format
+        </label>
+      </div>
+      <textarea id="importText" rows="10" placeholder="Paste Pocket CSV or HTML export here..."></textarea>
+      <div class="modal-actions">
+        <button id="cancelImport" class="btn btn-secondary">Cancel</button>
+        <button id="confirmImport" class="btn btn-primary">Import</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="tagModal" class="modal hidden">
+    <div class="modal-content">
+      <h2>Add Tags</h2>
+      <input type="text" id="tagInput" placeholder="Enter tags (comma-separated)" />
+      <div class="modal-actions">
+        <button id="cancelTag" class="btn btn-secondary">Cancel</button>
+        <button id="confirmTag" class="btn btn-primary">Add Tags</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="ollamaModal" class="modal hidden">
+    <div class="modal-content">
+      <h2>AI Settings (Ollama)</h2>
+      <p>Connect to your local Ollama instance for AI-powered insights.</p>
+      <div class="form-group-modal">
+        <label>Ollama URL</label>
+        <input type="text" id="ollamaUrl" placeholder="http://localhost:11434" />
+      </div>
+      <div class="form-group-modal">
+        <label>Model</label>
+        <select id="ollamaModel"><option value="">-- check connection first --</option></select>
+      </div>
+      <div class="form-group-modal">
+        <label>Context Size (tokens)</label>
+        <input type="number" id="ollamaCtx" placeholder="8192" />
+      </div>
+      <div class="form-group-modal">
+        <label>Max Output Tokens (0 = unlimited)</label>
+        <input type="number" id="ollamaNumPredict" placeholder="0" />
+      </div>
+      <div id="ollamaConnectionStatus" class="ollama-connection-msg"></div>
+      <div class="modal-actions">
+        <button id="ollamaTestBtn" class="btn btn-secondary">Test Connection</button>
+        <button id="ollamaCancelBtn" class="btn btn-secondary">Cancel</button>
+        <button id="ollamaSaveBtn" class="btn btn-primary">Save</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="rangeVibeModal" class="modal hidden">
+    <div class="modal-content">
+      <h2>Range Vibe</h2>
+      <p>Get an AI-generated insight into your reading patterns over a time period.</p>
+      <div class="range-vibe-presets">
+        <button class="btn btn-secondary btn-small range-preset" data-days="7">Last 7 days</button>
+        <button class="btn btn-secondary btn-small range-preset" data-days="30">Last 30 days</button>
+        <button class="btn btn-secondary btn-small range-preset" data-days="90">Last 90 days</button>
+      </div>
+      <div class="range-vibe-custom">
+        <label>Custom range:</label>
+        <div class="range-dates">
+          <input type="date" id="rangeStart" />
+          <span>to</span>
+          <input type="date" id="rangeEnd" />
+        </div>
+        <button id="rangeVibeCustomBtn" class="btn btn-primary btn-small">Generate</button>
+      </div>
+      <div id="rangeVibeResult" class="range-vibe-result" style="display:none;"></div>
+      <div class="modal-actions">
+        <button id="rangeVibeCloseBtn" class="btn btn-secondary">Close</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="zoteroModal" class="modal hidden">
+    <div class="modal-content modal-wide">
+      <h2>Zotero Integration</h2>
+
+      <div id="zoteroSetup" class="zotero-setup">
+        <p>Connect your Zotero library. You'll need your <a href="https://www.zotero.org/settings/keys" target="_blank">API key</a> and user ID.</p>
+        <div class="form-group-modal">
+          <label>User ID</label>
+          <input type="text" id="zoteroUserId" placeholder="e.g. 12345678" />
+        </div>
+        <div class="form-group-modal">
+          <label>API Key</label>
+          <input type="password" id="zoteroApiKey" placeholder="Your Zotero API key" />
+        </div>
+        <div id="zoteroConnectionStatus" class="ollama-connection-msg"></div>
+        <div class="modal-actions">
+          <button id="zoteroTestBtn" class="btn btn-secondary">Test Connection</button>
+          <button id="zoteroSaveBtn" class="btn btn-primary">Save</button>
+          <button id="zoteroDisconnectBtn" class="btn btn-secondary" style="display:none;">Disconnect</button>
+        </div>
+      </div>
+
+      <div id="zoteroImport" class="zotero-import" style="display:none;">
+        <div class="zotero-import-tabs">
+          <button class="zotero-tab active" data-tab="daterange">By Date Range</button>
+          <button class="zotero-tab" data-tab="collection">By Collection</button>
+          <button class="zotero-tab" data-tab="search">Search</button>
+        </div>
+
+        <div id="zoteroTabDaterange" class="zotero-tab-content">
+          <div class="range-dates">
+            <input type="date" id="zoteroStartDate" />
+            <span>to</span>
+            <input type="date" id="zoteroEndDate" />
+          </div>
+          <button id="zoteroPreviewDateBtn" class="btn btn-primary btn-small">Preview Items</button>
+        </div>
+
+        <div id="zoteroTabCollection" class="zotero-tab-content" style="display:none;">
+          <select id="zoteroCollectionSelect">
+            <option value="">Loading collections...</option>
+          </select>
+          <button id="zoteroPreviewCollBtn" class="btn btn-primary btn-small">Preview Items</button>
+        </div>
+
+        <div id="zoteroTabSearch" class="zotero-tab-content" style="display:none;">
+          <input type="text" id="zoteroSearchInput" placeholder="Search your Zotero library..." />
+          <button id="zoteroPreviewSearchBtn" class="btn btn-primary btn-small">Search</button>
+        </div>
+
+        <div id="zoteroPreviewResults" class="zotero-preview" style="display:none;">
+          <div class="zotero-preview-header">
+            <span id="zoteroPreviewCount"></span>
+            <label><input type="checkbox" id="zoteroSelectAll" checked /> Select all</label>
+          </div>
+          <div id="zoteroPreviewList" class="zotero-preview-list"></div>
+          <button id="zoteroImportBtn" class="btn btn-primary">Import Selected</button>
+        </div>
+
+        <div id="zoteroImportStatus" class="zotero-import-status" style="display:none;"></div>
+      </div>
+
+      <div class="modal-actions">
+        <button id="zoteroCloseBtn" class="btn btn-secondary">Close</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast hidden"></div>
+
+  <div id="loginScreen" class="login-screen hidden">
+    <div class="login-card">
+      <h1 style="color: #e8453c; margin-bottom: 10px;">Keeper</h1>
+      <p style="color: #999; margin-bottom: 20px;">Enter your access token</p>
+      <input type="password" id="loginToken" placeholder="Access token..." />
+      <button id="loginBtn" class="btn btn-primary" style="margin-top: 10px;">Log In</button>
+      <p id="loginError" style="color: #e8453c; margin-top: 10px; display: none;">Invalid token</p>
+    </div>
+  </div>
+
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/dompurify/3.2.4/purify.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/4.4.168/pdf.min.mjs" type="module"></script>
+  <script>
+    // Load pdf.js worker
+    window.addEventListener('DOMContentLoaded', () => {
+      if (window.pdfjsLib) {
+        pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/4.4.168/pdf.worker.min.mjs';
+      }
+    });
+  </script>
+  <script src="ollama.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,347 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Keeper">
+  <title>Keeper - Save Article</title>
+  <style>
+    * {
+      margin: 0;
+      padding: 0;
+      box-sizing: border-box;
+    }
+
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      background: #f5f5f5;
+      padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+    }
+
+    .container {
+      max-width: 600px;
+      margin: 0 auto;
+      padding: 20px;
+    }
+
+    .header {
+      text-align: center;
+      margin-bottom: 30px;
+      padding-top: 20px;
+    }
+
+    .header h1 {
+      font-size: 32px;
+      color: #e8453c;
+      margin-bottom: 10px;
+    }
+
+    .header p {
+      color: #666;
+      font-size: 14px;
+    }
+
+    .card {
+      background: white;
+      border-radius: 12px;
+      padding: 20px;
+      margin-bottom: 20px;
+      box-shadow: 0 2px 8px rgba(0,0,0,0.1);
+    }
+
+    .form-group {
+      margin-bottom: 20px;
+    }
+
+    label {
+      display: block;
+      font-weight: 600;
+      margin-bottom: 8px;
+      color: #333;
+      font-size: 14px;
+    }
+
+    input[type="url"],
+    input[type="text"],
+    textarea {
+      width: 100%;
+      padding: 14px;
+      border: 2px solid #e0e0e0;
+      border-radius: 8px;
+      font-size: 16px;
+      font-family: inherit;
+      transition: border-color 0.2s;
+    }
+
+    input[type="url"]:focus,
+    input[type="text"]:focus,
+    textarea:focus {
+      outline: none;
+      border-color: #e8453c;
+    }
+
+    textarea {
+      resize: vertical;
+      min-height: 80px;
+    }
+
+    .btn {
+      width: 100%;
+      padding: 16px;
+      border: none;
+      border-radius: 8px;
+      font-size: 16px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: all 0.2s;
+    }
+
+    .btn-primary {
+      background: #e8453c;
+      color: white;
+    }
+
+    .btn-primary:active {
+      background: #d63d35;
+      transform: scale(0.98);
+    }
+
+    .btn-secondary {
+      background: #f0f0f0;
+      color: #333;
+      margin-top: 10px;
+    }
+
+    .btn-secondary:active {
+      background: #e0e0e0;
+      transform: scale(0.98);
+    }
+
+    .status {
+      padding: 14px;
+      border-radius: 8px;
+      margin-bottom: 20px;
+      font-size: 14px;
+      display: none;
+    }
+
+    .status.success {
+      background: #d4edda;
+      color: #155724;
+      border: 1px solid #c3e6cb;
+    }
+
+    .status.error {
+      background: #f8d7da;
+      color: #721c24;
+      border: 1px solid #f5c6cb;
+    }
+
+    .quick-tags {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-top: 10px;
+    }
+
+    .quick-tag {
+      padding: 6px 12px;
+      background: #f0f0f0;
+      border: 1px solid #ddd;
+      border-radius: 16px;
+      font-size: 13px;
+      cursor: pointer;
+      transition: all 0.2s;
+    }
+
+    .quick-tag.active {
+      background: #e8453c;
+      color: white;
+      border-color: #e8453c;
+    }
+
+    .footer {
+      text-align: center;
+      margin-top: 30px;
+      padding: 20px;
+      color: #999;
+      font-size: 13px;
+    }
+
+    .footer a {
+      color: #e8453c;
+      text-decoration: none;
+    }
+
+    .install-prompt {
+      background: #fff3cd;
+      border: 1px solid #ffeaa7;
+      padding: 14px;
+      border-radius: 8px;
+      margin-bottom: 20px;
+      font-size: 13px;
+      color: #856404;
+    }
+
+    .install-prompt strong {
+      display: block;
+      margin-bottom: 5px;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <div class="header">
+      <h1>📚 Keeper</h1>
+      <p>Save articles to your personal library</p>
+    </div>
+
+    <div id="installPrompt" class="install-prompt" style="display: none;">
+      <strong>Add to Home Screen</strong>
+      Tap the share button and select "Add to Home Screen" for quick access!
+    </div>
+
+    <div id="status" class="status"></div>
+
+    <div class="card">
+      <form id="saveForm">
+        <div class="form-group">
+          <label for="url">Article URL</label>
+          <input type="url" id="url" placeholder="https://example.com/article" required autofocus>
+        </div>
+
+        <div class="form-group">
+          <label for="tags">Tags (comma-separated)</label>
+          <input type="text" id="tags" placeholder="e.g., research, to-read, media">
+
+          <div class="quick-tags">
+            <span class="quick-tag" data-tag="research">research</span>
+            <span class="quick-tag" data-tag="to-read">to-read</span>
+            <span class="quick-tag" data-tag="media">media</span>
+            <span class="quick-tag" data-tag="academic">academic</span>
+            <span class="quick-tag" data-tag="popular">popular</span>
+          </div>
+        </div>
+
+        <button type="submit" class="btn btn-primary">Save Article</button>
+        <button type="button" id="openLibrary" class="btn btn-secondary">Open Library</button>
+      </form>
+    </div>
+
+    <div class="footer">
+      <p>Powered by <a href="/">Keeper</a></p>
+      <p>Mobile-optimized save interface</p>
+    </div>
+  </div>
+
+  <script>
+    // --- Auth ---
+    function getToken() { return localStorage.getItem('keeper_token') || ''; }
+
+    // Check if URL parameter is provided (from share sheet)
+    const urlParams = new URLSearchParams(window.location.search);
+    const sharedUrl = urlParams.get('url') || urlParams.get('text');
+    if (sharedUrl) {
+      document.getElementById('url').value = sharedUrl;
+    }
+
+    // If no token stored, redirect to main page to log in
+    if (!getToken()) {
+      window.location.href = '/';
+    }
+
+    // Show install prompt on iOS
+    const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent);
+    const isStandalone = window.navigator.standalone;
+    if (isIOS && !isStandalone) {
+      document.getElementById('installPrompt').style.display = 'block';
+    }
+
+    // Quick tag selection
+    document.querySelectorAll('.quick-tag').forEach(tag => {
+      tag.addEventListener('click', () => {
+        tag.classList.toggle('active');
+        updateTagsInput();
+      });
+    });
+
+    function updateTagsInput() {
+      const activeTags = Array.from(document.querySelectorAll('.quick-tag.active'))
+        .map(tag => tag.dataset.tag);
+      const currentTags = document.getElementById('tags').value
+        .split(',')
+        .map(t => t.trim())
+        .filter(t => t);
+
+      const allTags = [...new Set([...activeTags, ...currentTags])];
+      document.getElementById('tags').value = allTags.join(', ');
+    }
+
+    // Show status message
+    function showStatus(message, type) {
+      const status = document.getElementById('status');
+      status.textContent = message;
+      status.className = `status ${type}`;
+      status.style.display = 'block';
+
+      setTimeout(() => {
+        status.style.display = 'none';
+      }, 5000);
+    }
+
+    // Save article
+    document.getElementById('saveForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+
+      const url = document.getElementById('url').value.trim();
+      const tagsInput = document.getElementById('tags').value.trim();
+      const tags = tagsInput ? tagsInput.split(',').map(t => t.trim()).filter(t => t) : [];
+
+      if (!url) {
+        showStatus('Please enter a URL', 'error');
+        return;
+      }
+
+      try {
+        showStatus('Saving article...', 'success');
+
+        const response = await fetch('/api/articles', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'Authorization': `Bearer ${getToken()}`
+          },
+          body: JSON.stringify({ url, tags })
+        });
+
+        if (response.status === 409) {
+          showStatus('Article already exists in your library', 'error');
+          return;
+        }
+
+        if (!response.ok) {
+          const error = await response.json();
+          throw new Error(error.error || 'Failed to save');
+        }
+
+        showStatus('✓ Article saved successfully!', 'success');
+        document.getElementById('url').value = '';
+        document.getElementById('tags').value = '';
+        document.querySelectorAll('.quick-tag').forEach(tag => {
+          tag.classList.remove('active');
+        });
+
+      } catch (error) {
+        showStatus(`Error: ${error.message}`, 'error');
+      }
+    });
+
+    // Open library
+    document.getElementById('openLibrary').addEventListener('click', () => {
+      window.location.href = '/';
+    });
+  </script>
+</body>
+</html>

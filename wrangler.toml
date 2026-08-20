@@ -1,0 +1,23 @@
+name = "keeper"
+main = "src/index.js"
+compatibility_date = "2025-01-01"
+
+assets = { directory = "public" }
+
+[vars]
+# Unpaywall requires a real, working email address for its open-access API.
+# Placeholder / @example.com addresses are rejected with HTTP 422.
+# Replace this with your own address before deploying.
+UNPAYWALL_EMAIL = "REPLACE_WITH_YOUR_EMAIL"
+
+# Optional. Comma-separated extra origins allowed to call the API (e.g. a
+# custom domain). The Worker's own origin and http://localhost:8787 are
+# always allowed, so most deployments can leave this unset.
+# ALLOWED_ORIGINS = "https://keeper.example.com"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "keeper-db"
+# Populated by `npx wrangler d1 create keeper-db` — copy the database_id it
+# prints into the line below. Deploying with the placeholder will fail.
+database_id = "REPLACE_WITH_YOUR_D1_DATABASE_ID"
