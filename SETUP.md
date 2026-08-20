@@ -32,13 +32,50 @@ first. Part B needs no account and takes about two minutes.
 
 ---
 
+## Getting the code
+
+**You do not need a GitHub account.** This repository is public, so the code can
+be downloaded by anyone, no sign-in and no `git` knowledge required. Pick
+whichever of these suits you:
+
+**If you are using Claude Code, just let it fetch the code.** Make an empty
+folder, open Claude Code in it, and say:
+
+> Clone https://github.com/alexgek/keeper-academic.git into this folder, then
+> read SETUP.md and set up Keeper for me.
+
+It runs the download itself and continues into the setup below. This is the
+shortest path and needs nothing from you but answers to its questions.
+
+**Or download a ZIP.** Open
+<https://github.com/alexgek/keeper-academic>, click the green **Code** button,
+choose **Download ZIP**, and unzip it. No account, no git.
+
+**Or clone it yourself**, if you already use git:
+
+```bash
+git clone https://github.com/alexgek/keeper-academic.git
+cd keeper-academic
+```
+
+A GitHub account only becomes useful later, if you want to track your own
+changes or pull in updates — it is not needed to run Keeper.
+
+---
+
 ## Prerequisites
 
-- **Node.js 18 or newer** — check with `node --version`
-- **A Cloudflare account** (free) — only for Part A. Sign up at
-  <https://dash.cloudflare.com/sign-up>
-- **Ollama** (optional) — for AI summaries. <https://ollama.com>
-- **A Zotero account** (optional) — for importing papers
+- **Node.js 18 or newer** — check with `node --version`. If that errors, install
+  from <https://nodejs.org> (the LTS build).
+- **A Cloudflare account** (free) — needed only for Part A, and it is the one
+  account you cannot avoid if you want Keeper reachable from your phone. Sign up
+  at <https://dash.cloudflare.com/sign-up>. No card required; the free tier
+  covers this comfortably.
+- **Ollama** (optional) — for AI summaries, runs locally. <https://ollama.com>
+- **A Zotero account** (optional) — for importing papers. If you already use
+  Zotero, you have one.
+
+Part B (running locally) needs **no accounts at all** — Node.js and nothing else.
 
 Install dependencies first, for either part:
 
