@@ -58,15 +58,28 @@ npm install
 npx wrangler login
 ```
 
-This opens a browser window to authorise Wrangler.
+This opens a browser window to authorise Wrangler. It is a one-time step: the
+session is saved in `~/.config/.wrangler` and every later `wrangler` command,
+including `npx wrangler deploy`, uses it automatically with no token in the
+command line.
 
 *Check:* `npx wrangler whoami` prints your account email and account ID.
 
-> On a machine with no browser, create an API token instead at
+> **The login is per-machine.** It is not part of the repository and is not
+> inherited by a fresh clone, a CI runner, or a cloud/remote coding session —
+> those report "not authenticated" until logged in separately. If you are using
+> Claude Code **on the web** rather than on your own machine, it cannot complete
+> a browser login, so run deploys locally, or give that environment its own API
+> token (below).
+>
+> On a machine with no browser, create an API token at
 > <https://dash.cloudflare.com/profile/api-tokens> using the **Edit Cloudflare
-> Workers** template, then prefix commands with
-> `CLOUDFLARE_API_TOKEN=<token>`. Keep that token out of the repository — never
-> paste it into a file you commit, including Claude Code settings files.
+> Workers** template, and supply it as a `CLOUDFLARE_API_TOKEN` environment
+> variable set outside the repository — in your shell profile or your
+> environment's secret configuration. Never paste it into a committed file, and
+> avoid typing it inline as `CLOUDFLARE_API_TOKEN=<token> npx wrangler ...`:
+> Claude Code stores approved commands verbatim, so an inline token ends up
+> saved in `.claude/settings.local.json`.
 
 ### A2. Create your database
 

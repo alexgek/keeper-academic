@@ -59,13 +59,20 @@ fill the two placeholders in `wrangler.toml`, apply migrations, set the
 `https://keeper.<your-subdomain>.workers.dev`.
 
 ### Deploying
+Authenticate once with `npx wrangler login`; deploys then carry no token:
 ```bash
 npx wrangler deploy
 ```
+Check the connection with `npx wrangler whoami`. The OAuth session lives in
+`~/.config/.wrangler` and is **per-machine** — a fresh clone, a CI runner, or a
+cloud/remote coding session does not inherit it and reports "not authenticated"
+until logged in there separately.
+
 Never commit a Cloudflare API token — that includes `.claude/settings.local.json`,
-where tokens embedded in permission strings are easy to leak by accident. That
-file is gitignored; keep it that way. Prefer `npx wrangler login` over passing
-`CLOUDFLARE_API_TOKEN` inline.
+where Claude Code stores approved commands verbatim, so a token typed inline as
+`CLOUDFLARE_API_TOKEN=<token> npx wrangler ...` ends up saved in that file. It is
+gitignored; keep it that way, and supply a token as an environment variable set
+outside the repository if you need one.
 
 ### D1 Schema Changes
 Add a numbered file to `migrations/` and apply with
