@@ -20,6 +20,8 @@ searchable place.
 - Tags, favourites and archive
 - Graceful fallback when a site blocks extraction: the URL, title and source
   are still saved, so nothing is lost
+- Import your existing Pocket export — CSV or HTML, with tags carried over and
+  already-saved URLs skipped
 
 **Academic**
 - Import from Zotero by date range, collection or search, with a preview step

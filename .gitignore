@@ -14,3 +14,8 @@ data-export.sql
 # Claude Code local settings (may contain API tokens)
 .claude/settings.local.json
 .claude/settings.json
+
+# Real deployment config: holds your D1 database_id and Unpaywall email.
+# Copy wrangler.toml.example to wrangler.toml and fill it in; the filled copy
+# is deliberately never committed.
+wrangler.toml

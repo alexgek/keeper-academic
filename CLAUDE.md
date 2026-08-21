@@ -54,8 +54,8 @@ Pocket-replacement app for saving/reading web articles and academic papers. Runs
 
 ### First-time setup
 See `SETUP.md`. In short: `npx wrangler login`, `npx wrangler d1 create keeper-db`,
-fill the two placeholders in `wrangler.toml`, apply migrations, set the
-`KEEPER_TOKEN` secret, deploy. The Worker URL is
+`cp wrangler.toml.example wrangler.toml` and fill in its two placeholders, apply
+migrations, set the `KEEPER_TOKEN` secret, deploy. The Worker URL is
 `https://keeper.<your-subdomain>.workers.dev`.
 
 ### Deploying
@@ -63,6 +63,23 @@ Authenticate once with `npx wrangler login`; deploys then carry no token:
 ```bash
 npx wrangler deploy
 ```
+
+`wrangler.toml` is **gitignored** and holds your real values; the committed file
+is `wrangler.toml.example`. A fresh clone has no `wrangler.toml` and wrangler
+will not start without one — `cp wrangler.toml.example wrangler.toml` first.
+Because the real file is never tracked, your `database_id` cannot be committed
+by accident and survives every `git pull`.
+
+After deploying, confirm the instance is both serving and still protected:
+
+```bash
+curl -s -o /dev/null -w "%{http_code}\n" https://keeper.<your-subdomain>.workers.dev/api/articles
+```
+
+**`401` is the healthy answer** — it proves the `KEEPER_TOKEN` secret is set and
+auth is live. A `200` means the API is answering unauthenticated callers, i.e.
+the library is open to anyone with the URL. The root path returns `200` either
+way, so checking the homepage alone tells you nothing about auth.
 Check the connection with `npx wrangler whoami`. The OAuth session lives in
 `~/.config/.wrangler` and is **per-machine** — a fresh clone, a CI runner, or a
 cloud/remote coding session does not inherit it and reports "not authenticated"
@@ -85,8 +102,11 @@ Tables: `articles`, `tags`, `article_tags`, `articles_fts` (FTS5), `article_insi
 ### API Pattern
 All API routes under `/api/*` require auth (when KEEPER_TOKEN is set). Routes follow REST conventions:
 - `GET/POST /api/articles` - list/create (POST accepts `source: 'vibe'` for Range Vibe entries)
+- `GET /api/articles/search?q=` - FTS5 full-text search
 - `GET/PATCH/DELETE /api/articles/:id` - read/update/delete
-- `POST/PATCH/DELETE /api/articles/:id/tags/:tag` - tag operations
+- `POST /api/articles/:id/tags` - add a tag; name goes in the JSON body (`{ tag }`), **not** the path
+- `PATCH/DELETE /api/articles/:id/tags/:tag` - rename/remove a tag; name in the path
+- `GET /api/tags` - list all tags
 - `GET/PUT /api/articles/:id/insights` - AI insights
 - `POST /api/articles/:id/fetch-fulltext` - multi-strategy academic full-text retrieval (Unpaywall, DOI, Semantic Scholar, Zotero)
 - `POST /api/articles/:id/upload-pdf` - accept client-extracted PDF text
@@ -97,6 +117,8 @@ All API routes under `/api/*` require auth (when KEEPER_TOKEN is set). Routes fo
 - `GET /api/zotero/collections` - list Zotero collections
 - `POST /api/zotero/preview/{daterange,collection,search}` - preview items before import
 - `POST /api/zotero/import/{daterange,collection,search,selected}` - import items
+- `POST /api/import/pocket` - import a Pocket **HTML** export (`{ html }` in body)
+- `POST /api/import/pocket-csv` - import a Pocket **CSV** export (`{ csv }` in body)
 
 ### Security
 - **CSP headers**: `Content-Security-Policy`, `X-Frame-Options`, `X-Content-Type-Options`, `Referrer-Policy` set on all responses

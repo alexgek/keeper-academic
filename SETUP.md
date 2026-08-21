@@ -126,9 +126,17 @@ npx wrangler d1 create keeper-db
 
 *Check:* it prints a block containing `database_id = "..."` with a UUID.
 
-### A3. Fill in `wrangler.toml`
+### A3. Create and fill in `wrangler.toml`
 
-Open `wrangler.toml` and replace the two placeholders:
+The repository ships `wrangler.toml.example`, a template. Your real config is
+`wrangler.toml`, which is deliberately **not** in the repository — it holds
+values specific to your account. Create it by copying the template:
+
+```bash
+cp wrangler.toml.example wrangler.toml
+```
+
+Then open `wrangler.toml` and replace the two placeholders:
 
 - `REPLACE_WITH_YOUR_D1_DATABASE_ID` → the `database_id` from step A2
 - `REPLACE_WITH_YOUR_EMAIL` → your real email address
@@ -138,6 +146,9 @@ open-access copies of papers. Their API **rejects fake addresses** with an HTTP
 422 error, so use a working one. Your institutional address is fine.
 
 *Check:* `grep REPLACE_WITH wrangler.toml` returns nothing.
+
+`wrangler.toml` is gitignored, so these values stay on your machine and survive
+every future `git pull` — there is nothing to redo before or after a deploy.
 
 ### A4. Create the database tables
 
@@ -198,6 +209,7 @@ No Cloudflare account needed. Wrangler emulates Workers and D1 on your machine.
 
 ```bash
 npm install
+cp wrangler.toml.example wrangler.toml
 npx wrangler d1 migrations apply keeper-db --local
 npx wrangler dev
 ```
@@ -206,8 +218,9 @@ Open <http://localhost:8787>.
 
 Notes:
 
-- Local mode ignores the `database_id` in `wrangler.toml`, so you can leave the
-  placeholder in place.
+- The `cp` step is required: wrangler will not start without a `wrangler.toml`.
+  Local mode ignores the `database_id` inside it, though, so you can leave both
+  placeholders exactly as they are.
 - No `KEEPER_TOKEN` is set locally, so **authentication is bypassed** — there is
   no login screen. That is intended for development; don't expose the port.
 - Data is stored under `.wrangler/state/` and is separate from any deployed
@@ -269,6 +282,37 @@ dot and a populated model dropdown. A red dot almost always means
 In **AI Settings** you can set the server URL, the model, the context size, and
 `num_predict` (maximum output length). Lowering `num_predict` speeds up
 generation noticeably on constrained hardware; `0` means unlimited.
+
+---
+
+## Optional: import from Pocket
+
+If you are arriving from Pocket, bring your library with you. Keeper accepts
+Pocket's own export files — no API key and no account linking.
+
+1. Export from Pocket (**Settings → Export**). You get a CSV, or an HTML file
+   from older exports; both work.
+2. Open the file in a text editor and copy its entire contents.
+3. In Keeper, click **Import**, choose **CSV Format** or **HTML Format** to
+   match your file, paste, and click **Import**.
+
+What happens to each row:
+
+- **Tags are preserved.** Pocket stores them pipe-separated; Keeper recreates
+  each one.
+- **URLs you already have are skipped**, so re-running an import is safe and
+  will not create duplicates.
+- **Each article is fetched and extracted** as if you had saved it by hand. Where
+  a site blocks that, the entry is still created with its URL, title and source —
+  the same graceful fallback used everywhere else.
+
+The import reports how many items were imported, skipped and failed when it
+finishes.
+
+> **Large exports take a while.** Every article is fetched one at a time, so a
+> library of thousands of items is a long single request and may time out. If
+> that happens, split the CSV into a few hundred lines at a time (keeping the
+> header row on each chunk) and import them in batches.
 
 ---
 
@@ -343,6 +387,10 @@ it with `npx wrangler d1 migrations apply keeper-db --remote`.
 ---
 
 ## Troubleshooting
+
+**Wrangler says it cannot find a configuration file**
+There is no `wrangler.toml` yet — it is not in the repository by design. Run
+`cp wrangler.toml.example wrangler.toml` and fill it in (step A3).
 
 **Deploy fails with a D1 binding or UUID error**
 `wrangler.toml` still has the placeholder `database_id`. Redo steps A2–A3.

@@ -1,3 +1,10 @@
+# Template — copy to wrangler.toml and fill in the two placeholders below.
+#
+#   cp wrangler.toml.example wrangler.toml
+#
+# wrangler.toml is gitignored, so your real values stay on your machine and are
+# never committed. Wrangler reads wrangler.toml; this file is only the template.
+
 name = "keeper"
 main = "src/index.js"
 compatibility_date = "2025-01-01"
