@@ -61,9 +61,13 @@ To try it locally without any account:
 
 ```bash
 npm install
+cp wrangler.toml.example wrangler.toml
 npx wrangler d1 migrations apply keeper-db --local
 npx wrangler dev          # http://localhost:8787
 ```
+
+(Local mode ignores the placeholders inside `wrangler.toml`, but the file has to
+exist — it is gitignored, so it is not in a fresh clone.)
 
 ## Your data
 
