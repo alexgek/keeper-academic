@@ -4,7 +4,10 @@
 const OLLAMA_DEFAULTS = {
   url: 'http://localhost:11434',
   model: 'qwen2.5:7b',
-  numCtx: 8192
+  numCtx: 8192,
+  // Cap output by default. Unbounded generation (0) lets a chatty or
+  // reasoning-capable model grow the KV cache until memory runs out.
+  numPredict: 1024
 };
 
 function getSettings() {
@@ -35,6 +38,30 @@ async function checkConnection() {
   }
 }
 
+// Resolve the configured model against what Ollama actually has installed.
+// getSettings() falls back to the default only when the key is absent — a model
+// deleted from Ollama leaves a live key holding a dead name, which every call
+// would otherwise send verbatim and fail on.
+async function resolveModel(url, configured, signal) {
+  const res = await fetch(`${url}/api/tags`, { signal });
+  if (!res.ok) throw new Error('Cannot reach Ollama to list models');
+  const available = ((await res.json()).models || []).map(m => m.name);
+
+  if (available.length === 0) {
+    throw new Error(`Ollama has no models installed. Run: ollama pull ${OLLAMA_DEFAULTS.model}`);
+  }
+  if (available.includes(configured)) return { model: configured, fellBack: false };
+
+  // Prefer another tag of the same family, then the built-in default, then anything.
+  const base = (configured || '').split(':')[0];
+  const replacement =
+    available.find(m => m.split(':')[0] === base) ||
+    available.find(m => m === OLLAMA_DEFAULTS.model) ||
+    available[0];
+
+  return { model: replacement, fellBack: true, previous: configured };
+}
+
 // Strip HTML to plain text
 function htmlToText(html) {
   const div = document.createElement('div');
@@ -53,10 +80,21 @@ function prepareText(content, maxTokens = 6000) {
 }
 
 // Stream a generation from Ollama, calling onToken for each chunk
-async function generate(prompt, { onToken, onDone, onError, signal } = {}) {
-  const { url, model, numCtx } = getSettings();
-  const numPredict = parseInt(localStorage.getItem('keeper_ollama_num_predict')) || 0;
+async function generate(prompt, { onToken, onThinking, onDone, onError, onModelFallback, signal } = {}) {
+  const { url, model: configuredModel, numCtx } = getSettings();
+  const stored = localStorage.getItem('keeper_ollama_num_predict');
+  const numPredict = stored === null
+    ? OLLAMA_DEFAULTS.numPredict
+    : parseInt(stored) || 0;
   try {
+    const resolved = await resolveModel(url, configuredModel, signal);
+    if (resolved.fellBack) {
+      // Persist so the correction sticks and AI Settings reflects reality.
+      localStorage.setItem('keeper_ollama_model', resolved.model);
+      if (onModelFallback) onModelFallback(resolved.previous, resolved.model);
+    }
+    const model = resolved.model;
+
     const options = { num_ctx: numCtx };
     if (numPredict > 0) options.num_predict = numPredict;
 
@@ -67,6 +105,9 @@ async function generate(prompt, { onToken, onDone, onError, signal } = {}) {
         model,
         prompt,
         stream: true,
+        // Reasoning-capable models (gemma4, qwen3, deepseek-r1) otherwise emit a
+        // long thinking trace we never render and then discard. We only want the JSON.
+        think: false,
         options
       }),
       signal
@@ -94,6 +135,9 @@ async function generate(prompt, { onToken, onDone, onError, signal } = {}) {
         if (!line.trim()) continue;
         try {
           const chunk = JSON.parse(line);
+          // If a model ignores think:false, surface it as progress instead of
+          // streaming nothing — otherwise the UI looks hung during reasoning.
+          if (chunk.thinking && onThinking) onThinking(chunk.thinking);
           if (chunk.response) {
             fullResponse += chunk.response;
             if (onToken) onToken(chunk.response, fullResponse);
@@ -239,6 +283,7 @@ window.Ollama = {
   getSettings,
   saveSettings,
   checkConnection,
+  resolveModel,
   generate,
   generateInsights,
   generateAcademicInsights,

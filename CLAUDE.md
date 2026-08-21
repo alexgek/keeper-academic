@@ -30,11 +30,12 @@ Pocket-replacement app for saving/reading web articles and academic papers. Runs
 - All LLM calls go from browser directly to `localhost:11434` (Ollama)
 - Server has zero AI dependencies - it only stores results in `article_insights` table
 - Ollama settings stored in `localStorage` (`keeper_ollama_url`, `keeper_ollama_model`, `keeper_ollama_ctx`, `keeper_ollama_num_predict`)
+- **Model fallback**: `resolveModel()` in `ollama.js` checks the configured model against `/api/tags` before generating. A model deleted from Ollama leaves a live `localStorage` key holding a dead name, so it falls back to another tag of the same family, then the default, then anything installed — persisting the correction and notifying via `onModelFallback`.
 - Background generation: insight jobs continue even when user navigates away from article; results save to server and toast notification shown
 - **Two insight modes**: web articles get standard summary/key_points/tags; Zotero items get academic prompt (methodology, key_findings, limitations, relevance). Selection is automatic based on `article.source`
 - **Batch insights**: Sequential queue processes multiple articles one-at-a-time with progress bar and cancel support. Uses AbortController to cleanly abort in-flight Ollama requests.
 - **Range Vibe enrichment**: When articles have existing AI summaries in `article_insights`, Range Vibe includes those summaries (truncated to 200 chars) in the prompt for richer pattern analysis
-- **num_predict**: Configurable max output tokens in AI Settings modal. Stored in `localStorage`. Lower values = faster generation on constrained hardware. 0 = unlimited (Ollama default).
+- **num_predict**: Configurable max output tokens in AI Settings modal. Stored in `localStorage`. Lower values = faster generation on constrained hardware. Defaults to `OLLAMA_DEFAULTS.numPredict` (1024) when unset; `0` means unlimited.
 - **CORS requirement**: Ollama must be started with `OLLAMA_ORIGINS="*"` to accept requests from the Workers domain
 
 ### Zotero Integration
@@ -160,3 +161,4 @@ All API routes under `/api/*` require auth (when KEEPER_TOKEN is set). Routes fo
 19. **CORS is derived, not hardcoded** - The allowlist is built per-request from the Worker's own origin plus `http://localhost:8787`. Set `ALLOWED_ORIGINS` (comma-separated) in `wrangler.toml` only for extra origins like a custom domain. Don't reintroduce a hardcoded deployment URL.
 20. **Extensions ship with no server URL** - `DEFAULT_SERVER` is `''` in all extension scripts; the URL and token are entered in the extension's options page and stored in extension storage. Both Chrome and Firefox send `Authorization: Bearer`.
 21. **The bookmarklet is generated at runtime** - `public/bookmarklet.html` builds the snippet from `window.location.origin` and the `keeper_token` in localStorage, so it embeds the user's token. It must be re-dragged after a token change.
+22. **`think: false` is required** - Reasoning-capable models (gemma4, qwen3, deepseek-r1) emit a thinking trace that `ollama.js` does not render as output (the stream loop reads `chunk.response`). Without `think: false` the UI shows nothing while the model burns tokens and grows the KV cache — indistinguishable from a hang. `generate()` also passes `onThinking` so a model that ignores the flag surfaces as progress rather than silence, and `num_predict` defaults to 1024 rather than unlimited for the same reason.

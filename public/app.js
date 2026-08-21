@@ -748,7 +748,10 @@ function openOllamaSettings() {
   const s = Ollama.getSettings();
   document.getElementById('ollamaUrl').value = s.url;
   document.getElementById('ollamaCtx').value = s.numCtx;
-  document.getElementById('ollamaNumPredict').value = parseInt(localStorage.getItem('keeper_ollama_num_predict')) || 0;
+  const storedPredict = localStorage.getItem('keeper_ollama_num_predict');
+  document.getElementById('ollamaNumPredict').value = storedPredict === null
+    ? Ollama.DEFAULTS.numPredict
+    : parseInt(storedPredict) || 0;
   document.getElementById('ollamaConnectionStatus').textContent = '';
   document.getElementById('ollamaConnectionStatus').className = 'ollama-connection-msg';
   document.getElementById('ollamaModal').classList.remove('hidden');
@@ -839,6 +842,9 @@ async function _runInsightJob(articleId, article, tagNames) {
         if (streamEl && currentArticle && currentArticle.id === articleId) {
           streamEl.textContent = full;
         }
+      },
+      onModelFallback(previous, replacement) {
+        showToast(`${previous} is no longer installed — using ${replacement}`);
       }
     });
 
@@ -950,7 +956,10 @@ async function startBatchInsights() {
       const isAcademic = fullArticle.source === 'zotero';
       const generateFn = isAcademic ? Ollama.generateAcademicInsights : Ollama.generateInsights;
       const insights = await generateFn(fullArticle, tagNames, {
-        signal: abortController.signal
+        signal: abortController.signal,
+        onModelFallback(previous, replacement) {
+          showToast(`${previous} is no longer installed — using ${replacement}`);
+        }
       });
 
       if (!window._batchQueue || !window._batchQueue.active) break;

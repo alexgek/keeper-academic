@@ -281,7 +281,13 @@ dot and a populated model dropdown. A red dot almost always means
 
 In **AI Settings** you can set the server URL, the model, the context size, and
 `num_predict` (maximum output length). Lowering `num_predict` speeds up
-generation noticeably on constrained hardware; `0` means unlimited.
+generation noticeably on constrained hardware. It defaults to 1024; `0` means
+unlimited, which is best avoided — an unbounded reasoning model can grow its
+cache until memory runs out.
+
+If the model you configured is later removed from Ollama, Keeper notices before
+generating and falls back to another installed one, telling you which it picked
+rather than failing.
 
 ---
 
