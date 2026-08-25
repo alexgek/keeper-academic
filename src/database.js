@@ -2,6 +2,59 @@
 // All operations are async (unlike the better-sqlite3 original)
 // FTS sync is manual since D1 doesn't support triggers
 
+// Columns returned by list/search. Deliberately excludes `content` (the full
+// article body, often tens of KB) and `authors` (a JSON creators blob the UI
+// never reads) — the list endpoints were shipping the entire library's body
+// text on every page load and every filter click. The reader re-fetches the
+// single article by id when it needs the body.
+const LIST_COLUMNS = [
+  'a.id', 'a.url', 'a.title', 'a.excerpt', 'a.author', 'a.site_name',
+  'a.word_count', 'a.reading_time', 'a.archived', 'a.favorite',
+  'a.created_at', 'a.updated_at', 'a.source', 'a.zotero_key', 'a.doi',
+  'a.item_type', 'a.publication', 'a.abstract', 'a.reading_status',
+  'a.reading_status_updated_at'
+].join(', ');
+
+// --- FTS5 sync helpers ---
+//
+// `articles_fts` is an EXTERNAL-CONTENT table (content='articles'), which makes
+// ordering critical: DELETE FROM articles_fts reads the current row out of
+// `articles` to work out which terms to remove. So the delete has to happen
+// while the OLD values are still in place. Deleting after an UPDATE removes the
+// terms of the NEW text and orphans the old ones, and the index then keeps
+// matching text that no longer exists — drifting further with every edit.
+//
+// Every mutation path therefore goes: removeFts -> write -> insertFts.
+
+async function removeFts(db, id) {
+  await db.prepare('DELETE FROM articles_fts WHERE rowid = ?').bind(id).run();
+}
+
+async function insertFts(db, id) {
+  const row = await db.prepare(
+    'SELECT title, content, excerpt, author, site_name FROM articles WHERE id = ?'
+  ).bind(id).first();
+  if (!row) return;
+  await db.prepare(
+    `INSERT INTO articles_fts(rowid, title, content, excerpt, author, site_name)
+     VALUES (?, ?, ?, ?, ?, ?)`
+  ).bind(id, row.title, row.content, row.excerpt, row.author, row.site_name).run();
+}
+
+// Turn free-text input into a valid FTS5 MATCH expression.
+//
+// Raw user input was passed straight to MATCH, so a stray double quote or a
+// bare AND/OR/NEAR threw inside SQLite and surfaced as a 500. Quoting each term
+// as a literal and ANDing them keeps multi-word searches behaving the way they
+// did while making any input syntactically valid.
+export function toFtsQuery(input) {
+  const terms = String(input || '')
+    .split(/\s+/)
+    .filter(Boolean)
+    .map(term => `"${term.replace(/"/g, '""')}"`);
+  return terms.length ? terms.join(' AND ') : null;
+}
+
 export function createArticleDb(db) {
   return {
     async create(article) {
@@ -35,10 +88,7 @@ export function createArticleDb(db) {
       const articleId = result.meta.last_row_id;
 
       // Manual FTS sync (replaces INSERT trigger)
-      await db.prepare(
-        `INSERT INTO articles_fts(rowid, title, content, excerpt, author, site_name)
-         VALUES (?, ?, ?, ?, ?, ?)`
-      ).bind(articleId, article.title, article.content, article.excerpt, article.author, article.siteName).run();
+      await insertFts(db, articleId);
 
       return articleId;
     },
@@ -68,7 +118,7 @@ export function createArticleDb(db) {
 
       if (filters.tag) {
         query = `
-          SELECT a.*, GROUP_CONCAT(t.name) as tags
+          SELECT ${LIST_COLUMNS}, GROUP_CONCAT(t.name) as tags
           FROM articles a
           JOIN article_tags at ON a.id = at.article_id
           JOIN tags t ON at.tag_id = t.id
@@ -78,7 +128,7 @@ export function createArticleDb(db) {
         params.push(filters.tag);
       } else {
         query = `
-          SELECT a.*, GROUP_CONCAT(t.name) as tags
+          SELECT ${LIST_COLUMNS}, GROUP_CONCAT(t.name) as tags
           FROM articles a
           LEFT JOIN article_tags at ON a.id = at.article_id
           LEFT JOIN tags t ON at.tag_id = t.id
@@ -124,8 +174,10 @@ export function createArticleDb(db) {
     },
 
     async search(searchTerm) {
+      const matchExpr = toFtsQuery(searchTerm);
+      if (!matchExpr) return [];
       const result = await db.prepare(
-        `SELECT a.*, GROUP_CONCAT(t.name) as tags, articles_fts.rank
+        `SELECT ${LIST_COLUMNS}, GROUP_CONCAT(t.name) as tags, articles_fts.rank
          FROM articles_fts
          JOIN articles a ON articles_fts.rowid = a.id
          LEFT JOIN article_tags at ON a.id = at.article_id
@@ -133,7 +185,7 @@ export function createArticleDb(db) {
          WHERE articles_fts MATCH ?
          GROUP BY a.id
          ORDER BY articles_fts.rank`
-      ).bind(searchTerm).all();
+      ).bind(matchExpr).all();
       return result.results;
     },
 
@@ -160,23 +212,27 @@ export function createArticleDb(db) {
       params.push(Date.now());
       params.push(id);
 
+      const touchesFts = updates.title !== undefined;
+
+      // Drop the FTS row first, while `articles` still holds the old title.
+      if (touchesFts) await removeFts(db, id);
+
       await db.prepare(
         `UPDATE articles SET ${fields.join(', ')} WHERE id = ?`
       ).bind(...params).run();
 
-      // Manual FTS sync for title updates (replaces UPDATE trigger)
-      if (updates.title !== undefined) {
-        const article = await this.findById(id);
-        if (article) {
-          await db.prepare(
-            `DELETE FROM articles_fts WHERE rowid = ?`
-          ).bind(id).run();
-          await db.prepare(
-            `INSERT INTO articles_fts(rowid, title, content, excerpt, author, site_name)
-             VALUES (?, ?, ?, ?, ?, ?)`
-          ).bind(id, article.title, article.content, article.excerpt, article.author, article.site_name).run();
-        }
-      }
+      if (touchesFts) await insertFts(db, id);
+    },
+
+    // Replace an article's body (academic full-text fetch, PDF upload).
+    // Keeps the remove -> write -> insert ordering that FTS5 external-content
+    // tables require; this used to be duplicated as raw SQL in two routes.
+    async updateContent(id, { content, wordCount, readingTime }) {
+      await removeFts(db, id);
+      await db.prepare(
+        'UPDATE articles SET content = ?, word_count = ?, reading_time = ?, updated_at = ? WHERE id = ?'
+      ).bind(content, wordCount, readingTime, Date.now(), id).run();
+      await insertFts(db, id);
     },
 
     async updateReadingStatus(id, status) {
@@ -187,8 +243,9 @@ export function createArticleDb(db) {
     },
 
     async delete(id) {
-      // Manual FTS sync (replaces DELETE trigger)
-      await db.prepare('DELETE FROM articles_fts WHERE rowid = ?').bind(id).run();
+      // Manual FTS sync (replaces DELETE trigger). Order already correct here:
+      // the FTS row goes first, while the content row it reads still exists.
+      await removeFts(db, id);
       await db.prepare('DELETE FROM articles WHERE id = ?').bind(id).run();
     }
   };

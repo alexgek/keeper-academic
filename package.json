@@ -6,6 +6,7 @@
   "type": "module",
   "scripts": {
     "dev": "wrangler dev",
+    "test": "node --test test/*.test.mjs",
     "deploy": "wrangler deploy",
     "db:create": "wrangler d1 create keeper-db",
     "db:migrate": "wrangler d1 migrations apply keeper-db --remote",

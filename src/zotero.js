@@ -12,7 +12,28 @@ const IMPORTABLE_TYPES = new Set([
   'encyclopediaArticle', 'dictionaryEntry', 'forumPost'
 ]);
 
-export function createZoteroClient(apiKey, userId) {
+// Zotero object keys are 8 uppercase alphanumerics; user IDs are numeric.
+// These values land in API paths, so an unvalidated one ("../../users/X/items")
+// is normalized by fetch() into a different endpoint, called with our API key.
+const KEY_RE = /^[A-Z0-9]{8}$/;
+const USER_ID_RE = /^\d+$/;
+
+function assertItemKey(key, label = 'item key') {
+  if (typeof key !== 'string' || !KEY_RE.test(key)) {
+    throw new RangeError(`Invalid Zotero ${label}`);
+  }
+  return key;
+}
+
+function assertUserId(id) {
+  if (typeof id !== 'string' || !USER_ID_RE.test(id)) {
+    throw new RangeError('Invalid Zotero user ID');
+  }
+  return id;
+}
+
+export function createZoteroClient(apiKey, rawUserId) {
+  const userId = assertUserId(String(rawUserId));
   const headers = {
     'Zotero-API-Key': apiKey,
     'Accept': 'application/json'
@@ -78,7 +99,7 @@ export function createZoteroClient(apiKey, userId) {
 
     // List subcollections of a collection
     async fetchSubcollections(collectionKey) {
-      const items = await fetchPaginated(`/collections/${collectionKey}/collections`);
+      const items = await fetchPaginated(`/collections/${assertItemKey(collectionKey, 'collection key')}/collections`);
       return items.map(c => ({
         key: c.key,
         name: c.data.name,
@@ -139,7 +160,7 @@ export function createZoteroClient(apiKey, userId) {
 
     // Fetch items from a specific collection
     async fetchItemsByCollection(collectionKey) {
-      const items = await fetchPaginated(`/collections/${collectionKey}/items/top`);
+      const items = await fetchPaginated(`/collections/${assertItemKey(collectionKey, 'collection key')}/items/top`);
       return filterImportable(items);
     },
 
@@ -155,7 +176,7 @@ export function createZoteroClient(apiKey, userId) {
     // Fetch a single item by key
     async fetchItem(itemKey) {
       const res = await fetch(
-        `${ZOTERO_API_BASE}/users/${userId}/items/${itemKey}`,
+        `${ZOTERO_API_BASE}/users/${userId}/items/${assertItemKey(itemKey)}`,
         { headers }
       );
       if (!res.ok) {
@@ -170,7 +191,7 @@ export function createZoteroClient(apiKey, userId) {
       // Zotero supports itemKey parameter with up to 50 keys comma-separated
       const items = [];
       for (let i = 0; i < keys.length; i += 50) {
-        const batch = keys.slice(i, i + 50);
+        const batch = keys.slice(i, i + 50).map(k => assertItemKey(k));
         const url = new URL(`${ZOTERO_API_BASE}/users/${userId}/items`);
         url.searchParams.set('itemKey', batch.join(','));
         url.searchParams.set('limit', '50');
@@ -190,7 +211,7 @@ export function createZoteroClient(apiKey, userId) {
     async fetchFullText(itemKey) {
       try {
         const res = await fetch(
-          `${ZOTERO_API_BASE}/users/${userId}/items/${itemKey}/fulltext`,
+          `${ZOTERO_API_BASE}/users/${userId}/items/${assertItemKey(itemKey)}/fulltext`,
           { headers }
         );
         if (!res.ok) return null;
@@ -204,7 +225,7 @@ export function createZoteroClient(apiKey, userId) {
     // Fetch child items (attachments) for an item
     async fetchChildren(itemKey) {
       const res = await fetch(
-        `${ZOTERO_API_BASE}/users/${userId}/items/${itemKey}/children`,
+        `${ZOTERO_API_BASE}/users/${userId}/items/${assertItemKey(itemKey)}/children`,
         { headers }
       );
       if (!res.ok) return [];
@@ -214,7 +235,7 @@ export function createZoteroClient(apiKey, userId) {
     // Download PDF attachment binary
     async fetchPdfFile(attachmentKey) {
       const res = await fetch(
-        `${ZOTERO_API_BASE}/users/${userId}/items/${attachmentKey}/file`,
+        `${ZOTERO_API_BASE}/users/${userId}/items/${assertItemKey(attachmentKey, 'attachment key')}/file`,
         { headers, redirect: 'follow' }
       );
       if (!res.ok) {
@@ -230,10 +251,16 @@ export function createZoteroClient(apiKey, userId) {
 export function mapZoteroItem(item) {
   const d = item.data;
 
-  // Build URL: prefer URL field, fall back to DOI link
+  // Build URL: prefer URL field, fall back to DOI link, then to a synthetic
+  // one. `articles.url` is NOT NULL UNIQUE and the dedup check skips empty
+  // strings, so an item with neither URL nor DOI used to import once and then
+  // collide for every subsequent such item. Mirrors the vibe-entry convention.
   let url = d.url || '';
   if (!url && d.DOI) {
     url = `https://doi.org/${d.DOI}`;
+  }
+  if (!url) {
+    url = `keeper://zotero/${item.key}`;
   }
 
   // Format authors for display

@@ -310,13 +310,19 @@
     </div>
   </div>
 
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/dompurify/3.2.4/purify.min.js"></script>
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/4.4.168/pdf.min.mjs" type="module"></script>
+  <!-- Vendored, not CDN-loaded. DOMPurify is the only thing standing between a
+       saved page's HTML and the reader's innerHTML; served from cdnjs it was a
+       third party away from vanishing, and its absence fails quietly (the
+       sanitizeHtml fallback strips all tags, so the reader just looks broken).
+       Files are the unmodified npm dist builds — see SECURITY.md for how to
+       refresh them. -->
+  <script src="vendor/purify.min.js"></script>
+  <script src="vendor/pdf.min.mjs" type="module"></script>
   <script>
     // Load pdf.js worker
     window.addEventListener('DOMContentLoaded', () => {
       if (window.pdfjsLib) {
-        pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/4.4.168/pdf.worker.min.mjs';
+        pdfjsLib.GlobalWorkerOptions.workerSrc = 'vendor/pdf.worker.min.mjs';
       }
     });
   </script>

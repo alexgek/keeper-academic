@@ -18,13 +18,14 @@ Pocket-replacement app for saving/reading web articles and academic papers. Runs
 - `public/styles.css` - Dark/light theme via CSS variables, responsive breakpoints at 768px and 480px
 - `public/mobile.html` - Standalone mobile save page with embedded CSS/JS
 - No framework, no bundler. All files served as-is.
-- **DOMPurify** (CDN) used for HTML sanitization in reader panel
+- **DOMPurify** and **pdf.js** are vendored in `public/vendor/` (unmodified npm dist builds), not CDN-loaded — so `script-src` is `'self' 'unsafe-inline'` with no third-party hosts. See `SECURITY.md` for how to refresh a version
 
 ### Auth
 - Token-based: `KEEPER_TOKEN` Cloudflare secret
 - Middleware in `src/index.js` checks `Authorization: Bearer <token>` header only (query param support removed for security)
 - Frontend stores token in `localStorage` as `keeper_token`
-- If no `KEEPER_TOKEN` env var is set, auth is bypassed (dev mode)
+- **Fails closed**: with no `KEEPER_TOKEN` set, `/api/*` returns `503`, not open access. Local dev opts in explicitly with `ALLOW_UNAUTHENTICATED = "true"` in `wrangler.toml`, or put a token in `.dev.vars`
+- Failed attempts are throttled per-IP in isolate memory (10/min → `429`). A speed bump, not a guarantee — isolates are per-colo and ephemeral, so an attacker who reconnects gets a fresh budget; a Cloudflare Rate Limiting rule is the real control
 
 ### AI (Ollama - client-side only)
 - All LLM calls go from browser directly to `localhost:11434` (Ollama)
@@ -78,9 +79,12 @@ curl -s -o /dev/null -w "%{http_code}\n" https://keeper.<your-subdomain>.workers
 ```
 
 **`401` is the healthy answer** — it proves the `KEEPER_TOKEN` secret is set and
-auth is live. A `200` means the API is answering unauthenticated callers, i.e.
-the library is open to anyone with the URL. The root path returns `200` either
-way, so checking the homepage alone tells you nothing about auth.
+auth is live. A **`503` means the secret is missing**; the API refuses everything
+rather than serving your library openly, so fix it with
+`npx wrangler secret put KEEPER_TOKEN` and redeploy. A `200` should be impossible
+unless `ALLOW_UNAUTHENTICATED` was set on a deployed Worker, which it never
+should be. The root path returns `200` either way, so checking the homepage alone
+tells you nothing about auth.
 Check the connection with `npx wrangler whoami`. The OAuth session lives in
 `~/.config/.wrangler` and is **per-machine** — a fresh clone, a CI runner, or a
 cloud/remote coding session does not inherit it and reports "not authenticated"
@@ -92,6 +96,17 @@ where Claude Code stores approved commands verbatim, so a token typed inline as
 gitignored; keep it that way, and supply a token as an environment variable set
 outside the repository if you need one.
 
+### Tests
+
+```bash
+npm test    # node --test test/*.test.mjs — no dependencies, no build
+```
+
+Covers the SSRF guard, FTS5 sync ordering, list/search projections, the
+server-side HTML escapers, and the auth middleware (fail-closed behaviour,
+`Bearer` parsing, per-IP throttle — driven through the real Hono app). Frontend
+escapers are not covered (they need a DOM). See `SECURITY.md`.
+
 ### D1 Schema Changes
 Add a numbered file to `migrations/` and apply with
 `npx wrangler d1 migrations apply keeper-db --remote`. For one-off queries:
@@ -101,7 +116,7 @@ npx wrangler d1 execute keeper-db --command "SQL_HERE" --remote
 Tables: `articles`, `tags`, `article_tags`, `articles_fts` (FTS5), `article_insights`, `settings`
 
 ### API Pattern
-All API routes under `/api/*` require auth (when KEEPER_TOKEN is set). Routes follow REST conventions:
+All API routes under `/api/*` require auth (`503` if `KEEPER_TOKEN` is unset). Routes follow REST conventions:
 - `GET/POST /api/articles` - list/create (POST accepts `source: 'vibe'` for Range Vibe entries)
 - `GET /api/articles/search?q=` - FTS5 full-text search
 - `GET/PATCH/DELETE /api/articles/:id` - read/update/delete
@@ -122,12 +137,25 @@ All API routes under `/api/*` require auth (when KEEPER_TOKEN is set). Routes fo
 - `POST /api/import/pocket-csv` - import a Pocket **CSV** export (`{ csv }` in body)
 
 ### Security
-- **CSP headers**: `Content-Security-Policy`, `X-Frame-Options`, `X-Content-Type-Options`, `Referrer-Policy` set on all responses
-- **CORS restricted**: Allowlist derived per-request from the Worker's own origin + `localhost:8787`, plus any `ALLOWED_ORIGINS` var (Hono `cors()` middleware)
-- **SSRF protection**: `validateUrl()` in `src/index.js` and `isAllowedUrl()` in `src/fetcher.js` block private IPs, localhost, non-HTTP schemes
-- **XSS prevention**: DOMPurify sanitizes article HTML in reader; `escapeJsString()` used for inline event handler string params
-- **Error sanitization**: `errorResponse()` logs real errors server-side but returns generic message to clients
-- **Input validation**: `limit` param capped at 1000; article URLs validated before fetch; vibe URLs use `crypto.randomUUID()`
+See **`SECURITY.md`** for the full security review: all 21 findings, what each
+fix changed, and the two things still open — a Cloudflare Rate Limiting rule
+(account configuration, not repo content) and the inline-`onclick` refactor that
+would let `script-src` drop `'unsafe-inline'`.
+Shared SSRF logic lives in `src/urlguard.js` — one `isPublicHttpUrl()` and a
+`safeFetch()` that re-validates every redirect hop. Don't reintroduce a local
+copy of either check.
+
+**Static assets never reach the Worker**, so the CSP middleware in `src/index.js`
+covers `/api/*` only. `public/_headers` carries the same policy for `index.html`
+and friends. The two files have no shared source — **change both or neither.**
+
+- **CSP headers**: `Content-Security-Policy`, `X-Frame-Options`, `X-Content-Type-Options`, `Referrer-Policy` — from the middleware for `/api/*`, from `public/_headers` for static assets
+- **CORS restricted**: Allowlist derived per-request from the Worker's own origin + `localhost:8787`, plus any `ALLOWED_ORIGINS` var (Hono `cors()` middleware). Extension schemes (`chrome-extension://`, `moz-extension://`) are accepted so extension popups can preflight. Not a security boundary — the API is bearer-token auth with no cookies, so it isn't CSRF-exposed
+- **SSRF protection**: `isPublicHttpUrl()` + `safeFetch()` in `src/urlguard.js` block private/loopback/link-local/CGNAT v4 and v6, non-HTTP schemes, and re-check every redirect hop
+- **XSS prevention**: DOMPurify sanitizes article HTML in reader; `escapeHtml()` for text, `escapeJsAttr()` for inline event handler string params. `escapeJsAttr` must escape for **both** JS-string and HTML-attribute context — JS escaping alone leaves a literal `"` that closes the attribute
+- **Auth**: strict `Bearer ` prefix, constant-time token comparison, fail-closed when the secret is missing
+- **Error sanitization**: `errorResponse()` logs real errors server-side but returns generic message to clients; `zoteroError()` maps config/validation failures to 400
+- **Input validation**: `limit` param capped at 1000; article URLs validated before fetch (including in Pocket imports); Zotero keys must match `^[A-Z0-9]{8}$` and user IDs `^\d+$` before entering an API path; FTS queries quoted per-term; vibe URLs use `crypto.randomUUID()`
 - **Unpaywall email**: Configured via `UNPAYWALL_EMAIL` env var in `wrangler.toml`, not hardcoded
 
 ### Mobile Responsive
@@ -141,7 +169,7 @@ All API routes under `/api/*` require auth (when KEEPER_TOKEN is set). Routes fo
 
 ### Gotchas
 1. **No jsdom on Workers** - Use `linkedom` for DOM parsing
-2. **No triggers in D1** - FTS must be manually synced in `database.js` create/update/delete methods
+2. **No triggers in D1** - FTS must be manually synced in `database.js` create/update/delete methods. **Order matters**: `articles_fts` is an external-content table (`content='articles'`), so `DELETE FROM articles_fts` reads the current row out of `articles` to work out which terms to drop. Always `removeFts` → write → `insertFts`; deleting *after* the write removes the new terms and orphans the old ones, and search then keeps matching text that no longer exists. Route body updates through `articleDb.updateContent()` rather than hand-rolling the SQL
 3. **Fetch failures are normal** - Sites like NYT return 403; `fetcher.js` has a `buildFallback()` that saves URL/title/hostname anyway
 4. **CORS for Ollama** - Must set `OLLAMA_ORIGINS="*"` or the Workers domain, otherwise browser blocks requests with 403. On macOS, the Ollama.app menu bar service reads env vars from the launchd session, not your shell — `export OLLAMA_ORIGINS` in a terminal has no effect on it. Set it with `launchctl setenv OLLAMA_ORIGINS "*"` and restart the app; for a fix that survives reboots, install a `RunAtLoad` LaunchAgent (e.g. `~/Library/LaunchAgents/com.<user>.ollama-origins.plist`) that runs that `launchctl setenv` command at login. If you see "address already in use" from `ollama serve`, that means the app is already running as this service — check `lsof -nP -iTCP:11434 -sTCP:LISTEN` rather than trying to start a second instance.
 5. **Browser extensions** need the auth token configured in extension options (stored in `browser.storage.local`)
@@ -150,15 +178,15 @@ All API routes under `/api/*` require auth (when KEEPER_TOKEN is set). Routes fo
 8. **Zotero preview vs import shape** - Preview endpoints return flattened summaries for display; import must re-fetch full items by key. Never pass preview-shaped items to `mapZoteroItem()`.
 9. **Zotero date range = dateAdded** - The date range import filters by when items were added to Zotero, not by publication date. This is intentional for the "sync recent additions" use case.
 10. **Settings table** - `settings` is a generic key-value store in D1. Currently stores `zotero_api_key` and `zotero_user_id`. Use `createSettingsDb(db)` from `database.js`.
-11. **unpdf doesn't work in Workers** - pdf.js requires browser APIs (`_isSameOrigin` etc.). Use client-side pdf.js via CDN for PDF text extraction instead. The `unpdf` package has been removed from `package.json`.
+11. **unpdf doesn't work in Workers** - pdf.js requires browser APIs (`_isSameOrigin` etc.). Use client-side pdf.js for PDF text extraction instead — vendored at `public/vendor/pdf.min.mjs`, not a CDN. The `unpdf` package has been removed from `package.json`.
 12. **Publisher sites block server-side fetches** - Taylor & Francis, Elsevier, etc. return 403 or serve JS-rendered shells. `linkedom` + Readability extracts 0 words from these. Upload PDF is the reliable fallback.
 13. **Zotero Web API can't serve local-only PDFs** - If a PDF exists only in the user's local Zotero data directory (not synced to Zotero cloud storage), the `/items/{key}/file` endpoint returns 404.
 14. **Unpaywall requires a real email** - The API rejects `@example.com` addresses with 422. Set `UNPAYWALL_EMAIL` env var in wrangler.toml.
 15. **Vibe entries use synthetic URLs** - Articles with `source: 'vibe'` use `keeper://vibe/{uuid}` as their URL since the `url` column is NOT NULL. These have no external link.
 16. **Auth token header only** - Query parameter `?token=` support was removed for security. All clients must use `Authorization: Bearer` header.
-17. **DOMPurify required** - Loaded from CDN in `index.html`. If it fails to load, `sanitizeHtml()` falls back to stripping all HTML tags.
+17. **DOMPurify required** - Loaded from `public/vendor/purify.min.js` (vendored, not CDN). If it fails to load, `sanitizeHtml()` falls back to stripping all HTML tags, so the reader silently renders plain text — that flattening is the tell. pdf.js's main module and worker in the same directory must stay on matching versions.
 18. **Source filter includes vibes** - Four source filter buttons: All / Web / Zotero / Vibes. Vibe entries hide reading status, "Open original" link, and AI insights section in the reader.
-19. **CORS is derived, not hardcoded** - The allowlist is built per-request from the Worker's own origin plus `http://localhost:8787`. Set `ALLOWED_ORIGINS` (comma-separated) in `wrangler.toml` only for extra origins like a custom domain. Don't reintroduce a hardcoded deployment URL.
+19. **CORS is derived, not hardcoded** - The allowlist is built per-request from the Worker's own origin plus `http://localhost:8787`. Set `ALLOWED_ORIGINS` (comma-separated) in `wrangler.toml` only for extra origins like a custom domain. Don't reintroduce a hardcoded deployment URL. Extension schemes are allowed in addition, since a `chrome-extension://` origin cannot be derived.
 20. **Extensions ship with no server URL** - `DEFAULT_SERVER` is `''` in all extension scripts; the URL and token are entered in the extension's options page and stored in extension storage. Both Chrome and Firefox send `Authorization: Bearer`.
-21. **The bookmarklet is generated at runtime** - `public/bookmarklet.html` builds the snippet from `window.location.origin` and the `keeper_token` in localStorage, so it embeds the user's token. It must be re-dragged after a token change.
+21. **The bookmarklet carries no token** - `public/bookmarklet.html` builds a snippet that opens `/mobile.html?url=…` on the Keeper origin, where the save page reads the token from localStorage itself. It survives token changes and needs re-dragging only if the Worker URL changes. It cannot POST to `/api/articles` directly: that is a cross-origin preflighted request from whatever site you are reading, which the CORS allowlist rejects by design.
 22. **`think: false` is required** - Reasoning-capable models (gemma4, qwen3, deepseek-r1) emit a thinking trace that `ollama.js` does not render as output (the stream loop reads `chunk.response`). Without `think: false` the UI shows nothing while the model burns tokens and grows the KV cache — indistinguishable from a hang. `generate()` also passes `onThinking` so a model that ignores the flag surfaces as progress rather than silence, and `num_predict` defaults to 1024 rather than unlimited for the same reason.

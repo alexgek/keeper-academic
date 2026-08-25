@@ -47,12 +47,6 @@
 
   <a href="#" id="bookmarklet" class="bookmarklet">Save to Keeper</a>
 
-  <p id="tokenWarning" style="display:none; color:#b00;">
-    <strong>You are not signed in.</strong> The bookmarklet needs your access
-    token baked in. <a href="/">Sign in to Keeper</a> first, then reload this
-    page.
-  </p>
-
   <div class="instructions">
     <h2>How to install</h2>
     <ol>
@@ -68,42 +62,38 @@
       <li>Give it a short name, then type that name in the address bar to run it</li>
     </ol>
 
-    <h2>Important</h2>
+    <h2>Good to know</h2>
     <p>
-      The generated bookmarklet <strong>contains your access token</strong>, so
-      treat it like a password: don't share it, and don't sync it to a browser
-      profile you don't control. If you change your <code>KEEPER_TOKEN</code>,
-      return to this page and drag a fresh copy to replace the old one.
+      The bookmarklet carries <strong>no access token</strong> — it just opens
+      Keeper's save page with the current URL filled in, and that page reads
+      your token from Keeper's own origin. So it keeps working after a token
+      change, and it is safe to sync across browser profiles.
+    </p>
+    <p>
+      You do need to be signed in to Keeper in that browser. If you are not,
+      the save page sends you to the login screen first.
     </p>
   </div>
 
   <script>
     (function () {
-      var token = localStorage.getItem('keeper_token') || '';
       var origin = window.location.origin;
       var link = document.getElementById('bookmarklet');
 
-      if (!token) {
-        document.getElementById('tokenWarning').style.display = 'block';
-      }
-
-      // Built as a string so the bookmark stores a self-contained snippet.
+      // The bookmarklet opens Keeper's own save page with the URL pre-filled,
+      // rather than POSTing to /api/articles from the page you are reading.
+      //
+      // Two reasons. First, a cross-origin POST with a JSON content type is
+      // preflighted, and the API's CORS allowlist does not include "whatever
+      // site you happen to be on" — so the direct call could never succeed.
+      // Second, the old version baked your bearer token into the bookmark
+      // itself, which then synced to every browser profile you signed into.
+      // The save page reads the token from localStorage on Keeper's own
+      // origin, so the bookmark carries no secret at all.
       var code =
         "javascript:(function(){" +
-          "var h={'Content-Type':'application/json'};" +
-          "var t=" + JSON.stringify(token) + ";" +
-          "if(t){h['Authorization']='Bearer '+t;}" +
-          "fetch(" + JSON.stringify(origin + '/api/articles') + ",{" +
-            "method:'POST',headers:h," +
-            "body:JSON.stringify({url:window.location.href})" +
-          "}).then(function(r){" +
-            "if(r.status===409){alert('Keeper: already saved');return null;}" +
-            "if(r.status===401){alert('Keeper: not authorised \u2014 re-create the bookmarklet');return null;}" +
-            "if(!r.ok){throw new Error('HTTP '+r.status);}" +
-            "return r.json();" +
-          "}).then(function(d){" +
-            "if(d){alert('Saved to Keeper!');}" +
-          "}).catch(function(e){alert('Keeper: failed to save \u2014 '+e.message);});" +
+          "window.open(" + JSON.stringify(origin + '/mobile.html?url=') +
+            "+encodeURIComponent(window.location.href),'_blank');" +
         "})();";
 
       link.setAttribute('href', code);

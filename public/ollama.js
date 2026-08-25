@@ -62,11 +62,16 @@ async function resolveModel(url, configured, signal) {
   return { model: replacement, fellBack: true, previous: configured };
 }
 
-// Strip HTML to plain text
+// Strip HTML to plain text.
+//
+// DOMParser, not `div.innerHTML = html`. Article content is untrusted (it comes
+// from whatever page was saved) and this is the one path that does not go
+// through sanitizeHtml(). A detached div will not run <script>, but browsers
+// still load <img src> from detached subtrees, so an onerror= payload fires.
+// A DOMParser document is inert by spec: no resource loads, no handlers.
 function htmlToText(html) {
-  const div = document.createElement('div');
-  div.innerHTML = html;
-  return div.textContent || div.innerText || '';
+  const doc = new DOMParser().parseFromString(String(html || ''), 'text/html');
+  return doc.body.textContent || '';
 }
 
 // Prepare article text, truncating if needed

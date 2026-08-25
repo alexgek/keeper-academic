@@ -87,5 +87,8 @@ The extension requires:
 
 This Chrome extension uses Manifest V3, which has some differences:
 - Uses `chrome` API instead of `browser` API
-- Service worker instead of background scripts
 - `action` instead of `browser_action`
+
+Neither version ships a background script. Saving happens entirely in the popup
+(`popup.js`); the old `background.js` listened for `action.onClicked`, which
+never fires while a `default_popup` is set, so it was unreachable code.

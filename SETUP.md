@@ -183,9 +183,9 @@ npx wrangler secret put KEEPER_TOKEN
 Paste the value when prompted. **Save it in your password manager** — you will
 type it once in the browser, and again in each browser extension.
 
-> If `KEEPER_TOKEN` is never set, the API has **no authentication at all** and
-> anyone who finds the URL can read and write your library. Always set it for a
-> deployed instance.
+> If `KEEPER_TOKEN` is never set, the API refuses every request with `503`
+> rather than serving your library openly — so a forgotten secret shows up as a
+> broken app, not a silent leak. Always set it for a deployed instance.
 
 *Check:* `npx wrangler secret list` shows `KEEPER_TOKEN`.
 
@@ -221,8 +221,17 @@ Notes:
 - The `cp` step is required: wrangler will not start without a `wrangler.toml`.
   Local mode ignores the `database_id` inside it, though, so you can leave both
   placeholders exactly as they are.
-- No `KEEPER_TOKEN` is set locally, so **authentication is bypassed** — there is
-  no login screen. That is intended for development; don't expose the port.
+- The API **fails closed**: with no `KEEPER_TOKEN` it returns `503` for every
+  request rather than serving your library openly. Two ways to develop:
+  - **With auth (recommended, matches production).** Put a token in `.dev.vars`,
+    wrangler's gitignored local-secrets file, and sign in with it:
+    ```bash
+    echo 'KEEPER_TOKEN=local-dev-token' > .dev.vars
+    ```
+  - **Without auth.** Add `ALLOW_UNAUTHENTICATED = "true"` under `[vars]` in
+    `wrangler.toml`. This bypasses authentication entirely and there is no login
+    screen. Development only — don't expose the port, and never set it on a
+    deployed Worker.
 - Data is stored under `.wrangler/state/` and is separate from any deployed
   instance. There is no sync between local and deployed.
 
@@ -406,8 +415,14 @@ The value must match the `KEEPER_TOKEN` secret exactly — watch for a trailing
 newline or a space introduced when copying. Re-set it with
 `npx wrangler secret put KEEPER_TOKEN` and redeploy.
 
+**Every request fails with 503 "Server misconfigured"**
+`KEEPER_TOKEN` is not set. Do step A5 and redeploy. (The API fails closed on a
+missing secret, so this is the app telling you the secret did not survive the
+deploy — not a bug.)
+
 **No login screen appears on a deployed instance**
-`KEEPER_TOKEN` is not set, so the API is open. Do step A5 and redeploy.
+`ALLOW_UNAUTHENTICATED` is set on the deployed Worker, so the API is open to
+anyone with the URL. Remove it from `wrangler.toml` and redeploy.
 
 **AI features show a red dot / "connection failed"**
 `OLLAMA_ORIGINS` is not set in the environment Ollama actually runs in. On

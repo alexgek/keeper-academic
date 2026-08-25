@@ -3,33 +3,24 @@
 
 import { parseHTML } from 'linkedom';
 import { Readability } from '@mozilla/readability';
-
-// Validate URL to prevent SSRF
-function isAllowedUrl(urlStr) {
-  let parsed;
-  try { parsed = new URL(urlStr); } catch { return false; }
-  if (!['http:', 'https:'].includes(parsed.protocol)) return false;
-  const host = parsed.hostname;
-  if (host === 'localhost' || host === '127.0.0.1' || host === '[::1]') return false;
-  if (/^(10\.|172\.(1[6-9]|2\d|3[01])\.|192\.168\.|169\.254\.)/.test(host)) return false;
-  if (host.endsWith('.local') || host.endsWith('.internal')) return false;
-  return true;
-}
+import { isPublicHttpUrl, safeFetch } from './urlguard.js';
+import { escapeHtml } from './html.js';
 
 export async function fetchArticle(url) {
-  if (!isAllowedUrl(url)) {
+  if (!isPublicHttpUrl(url)) {
     return buildFallback(url);
   }
 
   let response;
   try {
-    response = await fetch(url, {
+    // safeFetch, not fetch: it re-checks every redirect hop, so a public host
+    // cannot bounce us into the private range.
+    response = await safeFetch(url, {
       headers: {
         'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
         'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
         'Accept-Language': 'en-US,en;q=0.5'
-      },
-      redirect: 'follow'
+      }
     });
   } catch (fetchErr) {
     // Network error - save with metadata only
@@ -79,19 +70,29 @@ export async function fetchArticle(url) {
 }
 
 function buildFallback(url) {
-  const hostname = new URL(url).hostname;
+  let parsed;
+  try { parsed = new URL(url); } catch { parsed = null; }
+
+  const hostname = parsed ? parsed.hostname : '';
   // Try to extract a readable title from the URL path
-  const pathParts = new URL(url).pathname.split('/').filter(Boolean);
+  const pathParts = parsed ? parsed.pathname.split('/').filter(Boolean) : [];
   const slug = pathParts[pathParts.length - 1] || '';
   const title = slug
     ? slug.replace(/[-_]/g, ' ').replace(/\.html?$/, '').replace(/\b\w/g, c => c.toUpperCase())
-    : hostname;
+    : (hostname || 'Untitled');
+
+  // Only offer a clickable link for a public http(s) URL, and escape it. The
+  // raw string reaches us straight from the client, so interpolating it into
+  // markup unescaped stores an XSS payload in the DB.
+  const link = isPublicHttpUrl(url)
+    ? ` <a href="${escapeHtml(parsed.href)}" target="_blank" rel="noopener noreferrer">Open original article</a>`
+    : '';
 
   return {
     url,
     title,
-    content: `<p>Content could not be fetched (site blocked access). <a href="${url}" target="_blank">Open original article</a></p>`,
-    excerpt: `Saved from ${hostname} - content unavailable (blocked by site)`,
+    content: `<p>Content could not be fetched (site blocked access).${link}</p>`,
+    excerpt: `Saved from ${hostname || 'an unknown source'} - content unavailable (blocked by site)`,
     author: null,
     siteName: hostname,
     wordCount: 0,

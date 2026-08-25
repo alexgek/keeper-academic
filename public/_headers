@@ -1,0 +1,19 @@
+# Headers for STATIC ASSETS.
+#
+# Why this file exists: wrangler.toml sets `assets = { directory = "public" }`
+# with no `run_worker_first`, so asset requests are served by Cloudflare's asset
+# server and never reach the Worker. The security-header middleware in
+# src/index.js therefore only ever applied to /api/* responses — index.html
+# itself shipped with no CSP and was framable.
+#
+# KEEP IN SYNC with the header middleware at the top of src/index.js. There is
+# no shared source for these two; a change to one needs the same change here.
+#
+# script-src still needs 'unsafe-inline' because the UI builds inline onclick
+# handlers. See SECURITY.md (Deferred) — removing them lets this drop.
+
+/*
+  X-Content-Type-Options: nosniff
+  X-Frame-Options: DENY
+  Referrer-Policy: strict-origin-when-cross-origin
+  Content-Security-Policy: default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; connect-src 'self' http://localhost:11434 http://127.0.0.1:11434; img-src 'self' data: https:; font-src 'self' data:; base-uri 'none'; form-action 'self'; frame-ancestors 'none'; object-src 'none'

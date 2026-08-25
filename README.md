@@ -62,12 +62,26 @@ To try it locally without any account:
 ```bash
 npm install
 cp wrangler.toml.example wrangler.toml
+echo 'KEEPER_TOKEN=local-dev-token' > .dev.vars   # see note below
 npx wrangler d1 migrations apply keeper-db --local
 npx wrangler dev          # http://localhost:8787
 ```
 
+Sign in at `http://localhost:8787` with `local-dev-token`.
+
 (Local mode ignores the placeholders inside `wrangler.toml`, but the file has to
-exist — it is gitignored, so it is not in a fresh clone.)
+exist — it is gitignored, so it is not in a fresh clone. `.dev.vars` is wrangler's
+local-secrets file and is gitignored too.)
+
+The API **fails closed**: with no `KEEPER_TOKEN` it returns `503` rather than
+serving your library unauthenticated, so a token is needed even locally. To skip
+the login screen during development instead, uncomment
+`ALLOW_UNAUTHENTICATED = "true"` in `wrangler.toml` — never on a deployed
+instance.
+
+```bash
+npm test    # node --test test/*.test.mjs — no build, no extra dependencies
+```
 
 ## Your data
 
@@ -76,9 +90,15 @@ storage, and no telemetry.
 
 Your articles live in a Cloudflare D1 database in your own account (or in a
 local SQLite file). Zotero credentials are stored in that same database, not in
-your browser. The API is protected by a single token you generate yourself; if
-you don't set one, authentication is disabled entirely, which is fine for local
-development and not fine for a deployed instance.
+your browser. The API is protected by a single token you generate yourself, sent
+as an `Authorization: Bearer` header.
+
+If that token is missing, the API refuses every request with `503` — it will not
+fall back to serving your library openly, so a secret that fails to deploy shows
+up as a broken app rather than a silent leak.
+
+The frontend loads no third-party code: DOMPurify and pdf.js are vendored in
+`public/vendor/`, so nothing is fetched from a CDN at runtime.
 
 ## Architecture
 
@@ -87,10 +107,12 @@ served exactly as written, so any change is one `wrangler deploy` away from
 being live.
 
 ```
-src/          Worker: Hono router, D1 access, content extraction, Zotero client
-public/       Frontend: HTML, CSS, JS, served as static assets
-migrations/   D1 schema migrations
-extensions/   Chrome and Firefox browser extensions
+src/            Worker: Hono router, D1 access, content extraction, Zotero client
+public/         Frontend: HTML, CSS, JS, served as static assets
+public/vendor/  DOMPurify + pdf.js, vendored (no CDN at runtime)
+migrations/     D1 schema migrations
+extensions/     Chrome and Firefox browser extensions
+test/           node --test suites, no dependencies
 ```
 
 - **Runtime**: Cloudflare Workers + [Hono](https://hono.dev)
@@ -100,6 +122,8 @@ extensions/   Chrome and Firefox browser extensions
 
 [CLAUDE.md](CLAUDE.md) documents the architecture in depth, along with the
 Workers-specific constraints worth knowing before you change anything.
+[SECURITY.md](SECURITY.md) records the security review, what each fix changed,
+and what is deliberately still open.
 
 ## License
 

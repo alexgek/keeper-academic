@@ -361,7 +361,7 @@ function renderArticles(articles) {
       ? '<span class="source-badge source-vibe">Vibe</span>'
       : '';
     const statusBadge = article.reading_status && article.reading_status !== 'unread'
-      ? `<span class="reading-status-badge status-${article.reading_status}">${article.reading_status}</span>`
+      ? `<span class="reading-status-badge status-${escapeHtml(article.reading_status)}">${escapeHtml(article.reading_status)}</span>`
       : '';
     return `
     <div class="article-card" data-id="${article.id}">
@@ -375,12 +375,12 @@ function renderArticles(articles) {
         </div>
       </div>
       <div class="article-meta">
-        ${article.site_name || article.publication || ''} ${article.reading_time ? `· ${article.reading_time} min read` : ''}${article.doi ? ` · ${article.doi}` : ''}
+        ${escapeHtml(article.site_name || article.publication || '')} ${article.reading_time ? `· ${article.reading_time} min read` : ''}${article.doi ? ` · ${escapeHtml(article.doi)}` : ''}
       </div>
-      <div class="article-excerpt">${escapeHtml(article.excerpt || article.abstract || '').substring(0, 200)}${(article.excerpt || article.abstract || '').length > 200 ? '...' : ''}</div>
+      <div class="article-excerpt">${escapeHtml(truncate(article.excerpt || article.abstract || '', 200))}</div>
       ${article.tags ? `
         <div class="article-tags">
-          ${article.tags.split(',').map(tag => `<span class="tag"><span onclick="filterByTag('${escapeJsString(tag)}')">${escapeHtml(tag)}</span><button class="tag-edit" onclick="event.stopPropagation();renameTag(${article.id},'${escapeJsString(tag)}')" title="Rename">✎</button><button class="tag-remove" onclick="event.stopPropagation();removeTag(${article.id},'${escapeJsString(tag)}')" title="Remove">×</button></span>`).join('')}
+          ${article.tags.split(',').map(tag => `<span class="tag"><span onclick="filterByTag('${escapeJsAttr(tag)}')">${escapeHtml(tag)}</span><button class="tag-edit" onclick="event.stopPropagation();renameTag(${article.id},'${escapeJsAttr(tag)}')" title="Rename">✎</button><button class="tag-remove" onclick="event.stopPropagation();removeTag(${article.id},'${escapeJsAttr(tag)}')" title="Remove">×</button></span>`).join('')}
           <button class="add-tag-btn" onclick="openTagModal(${article.id})">+ Add tag</button>
         </div>
       ` : `<div class="article-tags"><button class="add-tag-btn" onclick="openTagModal(${article.id})">+ Add tag</button></div>`}
@@ -407,7 +407,9 @@ async function openReader(id) {
     document.getElementById('readerSite').textContent = currentArticle.site_name || currentArticle.publication || '';
     document.getElementById('readerTime').textContent = currentArticle.reading_time ? `${currentArticle.reading_time} min read` : '';
     document.getElementById('readerBody').innerHTML = sanitizeHtml(currentArticle.content || (currentArticle.abstract ? `<div class="abstract-display"><h3>Abstract</h3><p>${escapeHtml(currentArticle.abstract)}</p></div>` : '<p>No content available</p>'));
-    document.getElementById('originalLink').href = currentArticle.url;
+    // Only ever hand the browser an http(s) URL — Pocket/Zotero imports can
+    // carry javascript: and data: URLs, which would execute on click.
+    document.getElementById('originalLink').href = safeExternalHref(currentArticle.url);
 
     // Source badge
     const badge = document.getElementById('readerSourceBadge');
@@ -466,7 +468,7 @@ async function openReader(id) {
     const tagsContainer = document.getElementById('readerTags');
     if (currentArticle.tags) {
       tagsContainer.innerHTML = currentArticle.tags.split(',').map(tag =>
-        `<span class="tag"><span>${escapeHtml(tag)}</span><button class="tag-edit" onclick="renameTag(${currentArticle.id},'${escapeJsString(tag)}')" title="Rename">✎</button><button class="tag-remove" onclick="removeTag(${currentArticle.id},'${escapeJsString(tag)}')" title="Remove">×</button></span>`
+        `<span class="tag"><span>${escapeHtml(tag)}</span><button class="tag-edit" onclick="renameTag(${currentArticle.id},'${escapeJsAttr(tag)}')" title="Rename">✎</button><button class="tag-remove" onclick="removeTag(${currentArticle.id},'${escapeJsAttr(tag)}')" title="Remove">×</button></span>`
       ).join('') + '<button class="add-tag-btn" onclick="openTagModal(' + currentArticle.id + ')">+ Add tag</button>';
     } else {
       tagsContainer.innerHTML = '<button class="add-tag-btn" onclick="openTagModal(' + currentArticle.id + ')">+ Add tag</button>';
@@ -600,7 +602,7 @@ async function loadTags() {
     list.innerHTML = allTags
       .filter(tag => tag.count > 0)
       .map(tag => `
-        <div class="tag-item ${currentTag === tag.name ? 'active' : ''}" onclick="filterByTag('${escapeJsString(tag.name)}')">
+        <div class="tag-item ${currentTag === tag.name ? 'active' : ''}" onclick="filterByTag('${escapeJsAttr(tag.name)}')">
           <span>${escapeHtml(tag.name)}</span>
           <span>${tag.count}</span>
         </div>
@@ -714,9 +716,48 @@ function escapeHtml(text) {
   return div.innerHTML;
 }
 
-// Escape for safe use inside JS string literals in inline event handlers
-function escapeJsString(str) {
-  return String(str).replace(/\\/g, '\\\\').replace(/'/g, "\\'").replace(/"/g, '\\"').replace(/</g, '\\x3c').replace(/>/g, '\\x3e');
+// Only http(s) URLs are safe to put in an href the user can click.
+// Anything else (javascript:, data:, keeper://) becomes an inert link.
+function safeExternalHref(url) {
+  try {
+    const parsed = new URL(url);
+    return ['http:', 'https:'].includes(parsed.protocol) ? parsed.href : '#';
+  } catch {
+    return '#';
+  }
+}
+
+// Truncate BEFORE escaping — cutting escaped text can slice an entity in half
+// and leave "&am" in the output.
+function truncate(text, max) {
+  const s = String(text);
+  return s.length > max ? s.substring(0, max) + '...' : s;
+}
+
+// Escape a value for use inside a single-quoted JS string literal that itself
+// sits inside a double-quoted HTML attribute (our inline onclick handlers).
+//
+// Two layers, in order, because the browser applies them in reverse: the HTML
+// parser decodes entities in the attribute value first, and only then does the
+// JS parser see the result. Escaping for JS alone is NOT enough -- a backslashed
+// \" still contains a literal quote, which closes the attribute before JS is
+// ever involved and lets the rest of the value become new attributes.
+function escapeJsAttr(str) {
+  const js = String(str)
+    .replace(/\\/g, '\\\\')
+    .replace(/'/g, "\\'")
+    .replace(/"/g, '\\"')
+    .replace(/</g, '\\x3c')
+    .replace(/>/g, '\\x3e')
+    // Raw line terminators end a JS string literal.
+    .replace(/\r/g, '\\r')
+    .replace(/\n/g, '\\n')
+    .replace(/\u2028/g, '\\u2028')
+    .replace(/\u2029/g, '\\u2029');
+
+  // Now make it survive the HTML attribute. '&' first, so the entities we
+  // introduce below are not themselves re-escaped.
+  return js.replace(/&/g, '&amp;').replace(/"/g, '&quot;');
 }
 
 // Sanitize HTML content to prevent stored XSS
@@ -775,7 +816,7 @@ async function testOllamaConnection() {
     const currentModel = Ollama.getSettings().model;
 
     select.innerHTML = models.map(m =>
-      `<option value="${m}" ${m === currentModel ? 'selected' : ''}>${m}</option>`
+      `<option value="${escapeHtml(m)}" ${m === currentModel ? 'selected' : ''}>${escapeHtml(m)}</option>`
     ).join('');
 
     status.textContent = `Connected. ${models.length} model(s) available.`;
@@ -1029,7 +1070,7 @@ function renderInsights(data) {
       const newTags = tags.filter(t => !existingTags.includes(t));
       if (newTags.length) {
         html += `<div class="insight-tags"><div class="insight-label">Suggested Tags</div>${newTags.map(t =>
-          `<span class="suggested-tag" onclick="applySuggestedTag(${currentArticle.id},'${escapeJsString(t)}')">${escapeHtml(t)}</span>`
+          `<span class="suggested-tag" onclick="applySuggestedTag(${currentArticle.id},'${escapeJsAttr(t)}')">${escapeHtml(t)}</span>`
         ).join('')}</div>`;
       }
     }
@@ -1373,12 +1414,12 @@ async function uploadPdf(input) {
 
     row.innerHTML = `<span class="fetch-fulltext-status">Extracted ${fullText.split(/\s+/).length} words from ${pdf.numPages} pages. Saving...</span>`;
 
-    // Send extracted text to server
-    const content = `<div class="extracted-text">${escapeHtml(fullText).replace(/\n\n/g, '</p><p>').replace(/\n/g, '<br>')}</div>`;
+    // Send plain text only. The server escapes it and builds the stored HTML
+    // itself, so no client-supplied markup is ever persisted.
     const res = await authFetch(`/api/articles/${currentArticle.id}/upload-pdf`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ text: fullText, content })
+      body: JSON.stringify({ text: fullText })
     });
 
     if (!res.ok) {
@@ -1513,7 +1554,7 @@ async function loadZoteroCollections() {
     const res = await authFetch('/api/zotero/collections');
     const collections = await res.json();
     select.innerHTML = '<option value="">Select a collection...</option>' +
-      collections.map(c => `<option value="${c.key}">${escapeHtml(c.name)} (${c.numItems})</option>`).join('');
+      collections.map(c => `<option value="${escapeHtml(c.key)}">${escapeHtml(c.name)} (${escapeHtml(c.numItems)})</option>`).join('');
   } catch {
     select.innerHTML = '<option value="">Failed to load collections</option>';
   }
@@ -1575,9 +1616,9 @@ async function previewZoteroItems(endpoint, body) {
           <input type="checkbox" checked data-index="${i}" />
           <div class="zotero-item-info">
             <div class="zotero-item-title">${escapeHtml(item.title || 'Untitled')}</div>
-            <div class="zotero-item-meta">${escapeHtml(authors)}${item.date ? ` (${item.date})` : ''}${item.publicationTitle ? ` — ${escapeHtml(item.publicationTitle)}` : ''}</div>
+            <div class="zotero-item-meta">${escapeHtml(authors)}${item.date ? ` (${escapeHtml(item.date)})` : ''}${item.publicationTitle ? ` — ${escapeHtml(item.publicationTitle)}` : ''}</div>
           </div>
-          <span class="zotero-item-type">${item.itemType || ''}</span>
+          <span class="zotero-item-type">${escapeHtml(item.itemType || '')}</span>
         </div>
       `;
     }).join('');

@@ -22,6 +22,12 @@ UNPAYWALL_EMAIL = "REPLACE_WITH_YOUR_EMAIL"
 # always allowed, so most deployments can leave this unset.
 # ALLOWED_ORIGINS = "https://keeper.example.com"
 
+# Optional, LOCAL DEVELOPMENT ONLY. Without a KEEPER_TOKEN secret the API
+# refuses every request with 503 rather than serving your library unauthenticated
+# — set this to "true" to opt into an open API for `wrangler dev`. Never set it
+# on a deployed Worker; anyone with the URL would have full access.
+# ALLOW_UNAUTHENTICATED = "true"
+
 [[d1_databases]]
 binding = "DB"
 database_name = "keeper-db"

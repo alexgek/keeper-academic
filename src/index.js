@@ -6,6 +6,8 @@ import { cors } from 'hono/cors';
 import { createArticleDb, createTagDb, createInsightsDb, createSettingsDb } from './database.js';
 import { fetchArticle } from './fetcher.js';
 import { createZoteroClient, mapZoteroItem } from './zotero.js';
+import { isPublicHttpUrl, safeFetch } from './urlguard.js';
+import { textToHtml } from './html.js';
 
 const app = new Hono();
 
@@ -15,12 +17,21 @@ app.use('*', async (c, next) => {
   c.header('X-Content-Type-Options', 'nosniff');
   c.header('X-Frame-Options', 'DENY');
   c.header('Referrer-Policy', 'strict-origin-when-cross-origin');
+  // KEEP IN SYNC with public/_headers, which carries the same policy for static
+  // assets. Asset requests never reach this Worker, so neither file covers the
+  // other. img-src allows https: because saved article bodies embed remote
+  // images; connect-src allows the default Ollama origins (a custom Ollama URL
+  // set in AI Settings needs adding to both files).
   c.header('Content-Security-Policy', [
     "default-src 'self'",
-    "script-src 'self' 'unsafe-inline' https://cdnjs.cloudflare.com https://cdn.jsdelivr.net",
+    "script-src 'self' 'unsafe-inline'",
     "style-src 'self' 'unsafe-inline'",
-    "connect-src 'self' http://localhost:11434",
-    "img-src 'self' data:",
+    "connect-src 'self' http://localhost:11434 http://127.0.0.1:11434",
+    "img-src 'self' data: https:",
+    "font-src 'self' data:",
+    "base-uri 'none'",
+    "form-action 'self'",
+    "object-src 'none'",
     "frame-ancestors 'none'"
   ].join('; '));
 });
@@ -32,6 +43,11 @@ app.use('*', async (c, next) => {
 app.use('/api/*', cors({
   origin: (origin, c) => {
     if (!origin) return origin; // same-origin or non-browser
+    // Browser extensions call the API from their own opaque origin. Allow the
+    // extension schemes: CORS is not the security boundary here (bearer token,
+    // no cookies, so nothing is CSRF-reachable), and without this the popup's
+    // JSON preflight fails and saving from the extension cannot work at all.
+    if (/^(chrome-extension|moz-extension|safari-web-extension):\/\//.test(origin)) return origin;
     const allowed = new Set(['http://localhost:8787']);
     try { allowed.add(new URL(c.req.url).origin); } catch { /* ignore */ }
     for (const extra of (c.env.ALLOWED_ORIGINS || '').split(',')) {
@@ -42,33 +58,102 @@ app.use('/api/*', cors({
   }
 }));
 
+// Failed-auth throttle.
+//
+// Per-isolate memory only. Workers isolates are ephemeral and there is at least
+// one per colo, so this raises the cost of online token guessing without being
+// a guarantee — an attacker who spreads attempts across colos or waits out an
+// isolate recycle gets a fresh budget. The real control is a Cloudflare Rate
+// Limiting rule on /api/*; see SECURITY.md. This is the part that lives in code.
+const AUTH_WINDOW_MS = 60_000;
+const AUTH_MAX_FAILURES = 10;
+const AUTH_TRACKER_CAP = 10_000;
+const failedAuth = new Map();
+
+function throttleState(key, now) {
+  const entry = failedAuth.get(key);
+  if (!entry || entry.resetAt <= now) return null;
+  return entry;
+}
+
+function recordAuthFailure(key, now) {
+  // Bound memory: an attacker rotating source IPs would otherwise grow this
+  // map without limit. Drop expired entries first, then the oldest.
+  if (failedAuth.size >= AUTH_TRACKER_CAP) {
+    for (const [k, v] of failedAuth) {
+      if (v.resetAt <= now) failedAuth.delete(k);
+    }
+    while (failedAuth.size >= AUTH_TRACKER_CAP) {
+      failedAuth.delete(failedAuth.keys().next().value);
+    }
+  }
+  const entry = throttleState(key, now) || { count: 0, resetAt: now + AUTH_WINDOW_MS };
+  entry.count += 1;
+  failedAuth.set(key, entry);
+}
+
 // Auth middleware - checks KEEPER_TOKEN secret
 app.use('/api/*', async (c, next) => {
   const token = c.env.KEEPER_TOKEN;
-  if (!token) return next(); // no token set = no auth required (dev mode)
 
-  const authHeader = c.req.header('Authorization');
-  const providedToken = authHeader?.replace('Bearer ', '') || null;
+  if (!token) {
+    // Fail CLOSED. A missing secret used to mean "no auth required", so a
+    // deploy that lost KEEPER_TOKEN served the entire library to anyone with
+    // the URL — silently, since the homepage looks identical either way. That
+    // is exactly the failure the deploy checklist tells you to curl for, and
+    // it should not depend on remembering to curl. Local development opts in
+    // explicitly via ALLOW_UNAUTHENTICATED.
+    if (c.env.ALLOW_UNAUTHENTICATED === 'true') return next();
+    console.error('[auth] KEEPER_TOKEN is not set — refusing all API requests.');
+    return json({
+      error: 'Server misconfigured: KEEPER_TOKEN is not set. Run `npx wrangler secret put KEEPER_TOKEN`, or set ALLOW_UNAUTHENTICATED = "true" for local development.'
+    }, 503);
+  }
 
-  if (providedToken !== token) {
+  const now = Date.now();
+  const clientKey = c.req.header('CF-Connecting-IP') || 'unknown';
+  const throttled = throttleState(clientKey, now);
+  if (throttled && throttled.count >= AUTH_MAX_FAILURES) {
+    return new Response(JSON.stringify({ error: 'Too many failed attempts. Try again later.' }), {
+      status: 429,
+      headers: {
+        'Content-Type': 'application/json',
+        'Retry-After': String(Math.ceil((throttled.resetAt - now) / 1000))
+      }
+    });
+  }
+
+  // Require the scheme explicitly. `.replace('Bearer ', '')` also accepted a
+  // bare token with no prefix, and would strip the substring from anywhere in
+  // the header.
+  const authHeader = c.req.header('Authorization') || '';
+  const providedToken = authHeader.startsWith('Bearer ')
+    ? authHeader.slice('Bearer '.length)
+    : null;
+
+  if (!providedToken || !timingSafeEqual(providedToken, token)) {
+    recordAuthFailure(clientKey, now);
     return new Response(JSON.stringify({ error: 'Unauthorized' }), {
       status: 401,
       headers: { 'Content-Type': 'application/json' }
     });
   }
+
+  failedAuth.delete(clientKey);
   return next();
 });
 
-// URL validation to prevent SSRF
-function validateUrl(urlStr) {
-  let parsed;
-  try { parsed = new URL(urlStr); } catch { return false; }
-  if (!['http:', 'https:'].includes(parsed.protocol)) return false;
-  const host = parsed.hostname;
-  if (host === 'localhost' || host === '127.0.0.1' || host === '[::1]') return false;
-  if (/^(10\.|172\.(1[6-9]|2\d|3[01])\.|192\.168\.|169\.254\.)/.test(host)) return false;
-  if (host.endsWith('.local') || host.endsWith('.internal')) return false;
-  return true;
+// Constant-time string comparison, so a wrong token cannot be narrowed down by
+// timing the response. Compares full length regardless of where it diverges.
+function timingSafeEqual(a, b) {
+  const aBytes = new TextEncoder().encode(a);
+  const bBytes = new TextEncoder().encode(b);
+  let diff = aBytes.length ^ bBytes.length;
+  const max = Math.max(aBytes.length, bBytes.length);
+  for (let i = 0; i < max; i++) {
+    diff |= (aBytes[i] || 0) ^ (bBytes[i] || 0);
+  }
+  return diff === 0;
 }
 
 // Helper to get DB instances from env
@@ -123,9 +208,10 @@ app.get('/api/articles/range', async (c) => {
   try {
     const { insightsDb } = getDb(c);
     const url = new URL(c.req.url);
-    const start = parseInt(url.searchParams.get('start'));
-    const end = parseInt(url.searchParams.get('end'));
-    if (!start || !end) {
+    const start = parseInt(url.searchParams.get('start'), 10);
+    const end = parseInt(url.searchParams.get('end'), 10);
+    // Number.isFinite, not falsiness — start=0 is a valid epoch timestamp.
+    if (!Number.isFinite(start) || !Number.isFinite(end)) {
       return json({ error: 'start and end timestamps required' }, 400);
     }
     const articles = await insightsDb.getArticlesInRange(start, end);
@@ -201,7 +287,7 @@ app.post('/api/articles', async (c) => {
       return json({ error: 'URL is required' }, 400);
     }
 
-    if (!validateUrl(url)) {
+    if (!isPublicHttpUrl(url)) {
       return json({ error: 'Invalid URL. Only public HTTP(S) URLs are allowed.' }, 400);
     }
 
@@ -377,13 +463,16 @@ app.post('/api/articles/:id/fetch-fulltext', async (c) => {
 
     // Strategy 1: Unpaywall (open access via DOI) — try ALL OA locations
     const doi = article.doi ? article.doi.replace(/^https?:\/\/doi\.org\//, '').trim() : null;
+    // Percent-encode each path segment but keep the '/' separator — a DOI is
+    // "10.prefix/suffix" and both doi.org and Semantic Scholar need that slash
+    // literal, so encodeURIComponent() on the whole string breaks the lookup.
+    const doiEncoded = doi ? doi.split('/').map(seg => encodeURIComponent(seg)).join('/') : null;
     if (doi) {
       try {
-        const doiEncoded = doi.split('/').map(s => encodeURIComponent(s)).join('/');
         const unpEmail = c.env.UNPAYWALL_EMAIL || 'keeper-app@users.noreply.github.com';
         const unpUrl = `https://api.unpaywall.org/v2/${doiEncoded}?email=${encodeURIComponent(unpEmail)}`;
         attempts.push(`unpaywall: querying ${unpUrl}`);
-        const uRes = await fetch(unpUrl);
+        const uRes = await safeFetch(unpUrl);
         if (uRes.ok) {
           const uData = await uRes.json();
           // Try all OA locations, prioritizing non-publisher repositories
@@ -425,7 +514,7 @@ app.post('/api/articles/:id/fetch-fulltext', async (c) => {
             if (!content && loc.url_for_pdf) {
               try {
                 attempts.push(`unpaywall_pdf: trying ${loc.url_for_pdf} (${loc.host_type} @ ${locHost})`);
-                const pdfRes = await fetch(loc.url_for_pdf, { headers: browserHeaders, redirect: 'follow' });
+                const pdfRes = await safeFetch(loc.url_for_pdf, { headers: browserHeaders });
                 if (pdfRes.ok) {
                   attempts.push(`unpaywall_pdf: PDF accessible at ${locHost} — use Upload PDF to extract`);
                 } else {
@@ -454,7 +543,7 @@ app.post('/api/articles/:id/fetch-fulltext', async (c) => {
     // Strategy 1b: Direct DOI resolution (fetch the publisher page via doi.org redirect)
     if (!content && doi) {
       try {
-        const doiUrl = `https://doi.org/${doi}`;
+        const doiUrl = `https://doi.org/${doiEncoded}`;
         attempts.push(`doi_direct: fetching ${doiUrl}`);
         const extracted = await fetchArticle(doiUrl);
         if (extracted.content && extracted.wordCount > 100) {
@@ -469,15 +558,15 @@ app.post('/api/articles/:id/fetch-fulltext', async (c) => {
     // Strategy 1c: Semantic Scholar open access PDF
     if (!content && doi) {
       try {
-        const s2Res = await fetch(
-          `https://api.semanticscholar.org/graph/v1/paper/DOI:${doi}?fields=isOpenAccess,openAccessPdf`,
+        const s2Res = await safeFetch(
+          `https://api.semanticscholar.org/graph/v1/paper/DOI:${doiEncoded}?fields=isOpenAccess,openAccessPdf`,
           { headers: { 'User-Agent': 'Keeper/1.0' } }
         );
         if (s2Res.ok) {
           const s2Data = await s2Res.json();
           if (s2Data.openAccessPdf?.url) {
             attempts.push(`semantic_scholar: found PDF at ${s2Data.openAccessPdf.url}`);
-            const pdfRes = await fetch(s2Data.openAccessPdf.url, { headers: browserHeaders, redirect: 'follow' });
+            const pdfRes = await safeFetch(s2Data.openAccessPdf.url, { headers: browserHeaders });
             if (pdfRes.ok) {
               attempts.push(`semantic_scholar: PDF accessible — use Upload PDF to extract`);
             } else {
@@ -525,7 +614,6 @@ app.post('/api/articles/:id/fetch-fulltext', async (c) => {
                 const hint = pdfResult.error.includes('404') ? ' — PDF not synced to Zotero cloud (only local files can\'t be accessed via API)' : '';
                 attempts.push(`zotero_pdf: download failed (${pdfResult.error}${hint})`);
               } else if (pdfResult.buffer) {
-                attempts.push(`zotero_pdf: downloaded ${pdfResult.buffer.byteLength} bytes, extracting text...`);
                 attempts.push(`zotero_pdf: downloaded ${pdfResult.buffer.byteLength} bytes — use Upload PDF for local files`);
               } else {
                 attempts.push('zotero_pdf: file download returned empty');
@@ -547,19 +635,11 @@ app.post('/api/articles/:id/fetch-fulltext', async (c) => {
       return json({ error: 'Could not retrieve full text.', attempts }, 404);
     }
 
-    // Update article with extracted content
+    // Update article with extracted content. updateContent() owns the FTS
+    // remove -> write -> insert ordering that an external-content table needs.
     const wordCount = content.replace(/<[^>]*>/g, '').trim().split(/\s+/).length;
     const readingTime = Math.ceil(wordCount / 200);
-    await c.env.DB.prepare(
-      'UPDATE articles SET content = ?, word_count = ?, reading_time = ?, updated_at = ? WHERE id = ?'
-    ).bind(content, wordCount, readingTime, Date.now(), id).run();
-
-    // Update FTS
-    const updated = await articleDb.findById(id);
-    await c.env.DB.prepare('DELETE FROM articles_fts WHERE rowid = ?').bind(id).run();
-    await c.env.DB.prepare(
-      'INSERT INTO articles_fts(rowid, title, content, excerpt, author, site_name) VALUES (?, ?, ?, ?, ?, ?)'
-    ).bind(id, updated.title, content, updated.excerpt, updated.author, updated.site_name).run();
+    await articleDb.updateContent(id, { content, wordCount, readingTime });
 
     return json({ success: true, method, wordCount, readingTime });
   } catch (error) {
@@ -577,24 +657,21 @@ app.post('/api/articles/:id/upload-pdf', async (c) => {
 
     if (!article) return json({ error: 'Article not found' }, 404);
 
-    const { text, content } = await c.req.json();
-    if (!text || text.length < 100) {
+    const { text } = await c.req.json();
+    if (typeof text !== 'string' || text.length < 100) {
       return json({ error: 'Extracted text too short' }, 400);
     }
 
     const wordCount = text.trim().split(/\s+/).length;
     const readingTime = Math.ceil(wordCount / 200);
 
-    await c.env.DB.prepare(
-      'UPDATE articles SET content = ?, word_count = ?, reading_time = ?, updated_at = ? WHERE id = ?'
-    ).bind(content, wordCount, readingTime, Date.now(), id).run();
+    // Build the stored HTML here rather than trusting a `content` field from
+    // the client. The route previously validated `text` but persisted `content`,
+    // so the two could describe different things — and the stored markup was
+    // whatever the caller sent.
+    const content = textToHtml(text);
 
-    // Update FTS
-    await c.env.DB.prepare('DELETE FROM articles_fts WHERE rowid = ?').bind(id).run();
-    const updated = await articleDb.findById(id);
-    await c.env.DB.prepare(
-      'INSERT INTO articles_fts(rowid, title, content, excerpt, author, site_name) VALUES (?, ?, ?, ?, ?, ?)'
-    ).bind(id, updated.title, content, updated.excerpt, updated.author, updated.site_name).run();
+    await articleDb.updateContent(id, { content, wordCount, readingTime });
 
     return json({ success: true, method: 'manual_upload', wordCount, readingTime });
   } catch (error) {
@@ -626,8 +703,12 @@ app.post('/api/zotero/settings', async (c) => {
     if (!apiKey || !userId) {
       return json({ error: 'apiKey and userId are required' }, 400);
     }
+    // Reject a malformed ID here rather than letting it reach an API path.
+    if (!/^\d+$/.test(String(userId).trim())) {
+      return json({ error: 'userId must be numeric (find it at zotero.org/settings/keys)' }, 400);
+    }
     await settingsDb.set('zotero_api_key', apiKey);
-    await settingsDb.set('zotero_user_id', userId);
+    await settingsDb.set('zotero_user_id', String(userId).trim());
     return json({ configured: true, userId });
   } catch (error) {
     return errorResponse(error);
@@ -676,16 +757,26 @@ app.get('/api/zotero/collections', async (c) => {
     const collections = await client.fetchCollections();
     return json(collections);
   } catch (error) {
-    return errorResponse(error);
+    return zoteroError(error);
   }
 });
+
+class NotConfiguredError extends Error {}
 
 // Helper: get Zotero client from settings
 async function getZoteroClient(settingsDb) {
   const apiKey = await settingsDb.get('zotero_api_key');
   const userId = await settingsDb.get('zotero_user_id');
-  if (!apiKey || !userId) throw new Error('Zotero not configured');
+  if (!apiKey || !userId) throw new NotConfiguredError('Zotero not configured');
   return createZoteroClient(apiKey, userId);
+}
+
+// Zotero routes share this: a missing config or a rejected key/collection id is
+// the caller's problem (400), not an internal failure (500).
+function zoteroError(error) {
+  if (error instanceof NotConfiguredError) return json({ error: error.message }, 400);
+  if (error instanceof RangeError) return json({ error: error.message }, 400);
+  return errorResponse(error, 'zotero');
 }
 
 // Helper: import Zotero items into Keeper
@@ -764,7 +855,7 @@ app.post('/api/zotero/preview/daterange', async (c) => {
       tags: (item.data.tags || []).map(t => t.tag)
     })));
   } catch (error) {
-    return errorResponse(error);
+    return zoteroError(error);
   }
 });
 
@@ -789,7 +880,7 @@ app.post('/api/zotero/preview/collection', async (c) => {
       tags: (item.data.tags || []).map(t => t.tag)
     })));
   } catch (error) {
-    return errorResponse(error);
+    return zoteroError(error);
   }
 });
 
@@ -814,7 +905,7 @@ app.post('/api/zotero/preview/search', async (c) => {
       tags: (item.data.tags || []).map(t => t.tag)
     })));
   } catch (error) {
-    return errorResponse(error);
+    return zoteroError(error);
   }
 });
 
@@ -831,7 +922,7 @@ app.post('/api/zotero/import/daterange', async (c) => {
     const result = await importZoteroItems(items, client, articleDb, tagDb);
     return json(result);
   } catch (error) {
-    return errorResponse(error);
+    return zoteroError(error);
   }
 });
 
@@ -848,7 +939,7 @@ app.post('/api/zotero/import/collection', async (c) => {
     const result = await importZoteroItems(items, client, articleDb, tagDb);
     return json(result);
   } catch (error) {
-    return errorResponse(error);
+    return zoteroError(error);
   }
 });
 
@@ -865,7 +956,7 @@ app.post('/api/zotero/import/search', async (c) => {
     const result = await importZoteroItems(items, client, articleDb, tagDb);
     return json(result);
   } catch (error) {
-    return errorResponse(error);
+    return zoteroError(error);
   }
 });
 
@@ -883,7 +974,7 @@ app.post('/api/zotero/import/selected', async (c) => {
     const result = await importZoteroItems(fullItems, client, articleDb, tagDb);
     return json(result);
   } catch (error) {
-    return errorResponse(error);
+    return zoteroError(error);
   }
 });
 
@@ -925,6 +1016,15 @@ app.post('/api/import/pocket-csv', async (c) => {
         const tags = tagsStr ? tagsStr.split('|').map(t => t.trim()).filter(t => t) : [];
 
         if (!url || url === 'url') continue;
+
+        // Validate here, not just inside fetchArticle: an unvalidated URL still
+        // reaches the DB via the fallback path below, and from there the
+        // reader's "Open original" link. A crafted export could carry
+        // javascript: or an internal address.
+        if (!isPublicHttpUrl(url)) {
+          failed.push({ line: i, error: 'Rejected non-public URL' });
+          continue;
+        }
 
         if (await articleDb.findByUrl(url)) {
           skipped.push(url);
@@ -992,6 +1092,11 @@ app.post('/api/import/pocket', async (c) => {
         const tagsAttr = match[2] || '';
         const title = match[3] || 'Untitled';
         const tags = tagsAttr ? tagsAttr.split(',').map(t => t.trim()) : [];
+
+        if (!isPublicHttpUrl(url)) {
+          failed.push({ url, error: 'Rejected non-public URL' });
+          continue;
+        }
 
         if (await articleDb.findByUrl(url)) continue;
 
