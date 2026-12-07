@@ -9,9 +9,15 @@ let tagFields = {}; // chip tag fields from tagtools.js, keyed by where they liv
 
 const ICONS = {
   star: '<svg class="icon" aria-hidden="true"><use href="#i-star"/></svg>',
-  archive: '<svg class="icon" aria-hidden="true"><use href="#i-archive"/></svg>',
-  unarchive: '<svg class="icon" aria-hidden="true"><use href="#i-unarchive"/></svg>'
+  done: '<svg class="icon" aria-hidden="true"><use href="#i-done"/></svg>',
+  undo: '<svg class="icon" aria-hidden="true"><use href="#i-undo"/></svg>'
 };
+
+// "Done" is a reading status, not a separate flag: read and reviewed articles
+// leave My list for the Done view. Mirrors DONE_STATUSES in src/database.js.
+const DONE_STATUSES = ['read', 'reviewed'];
+const isDone = (article) => DONE_STATUSES.includes(article.reading_status);
+const doneLabel = (done) => done ? 'Move back to My list' : 'Mark as done';
 
 // --- Auth helpers ---
 function getToken() {
@@ -275,6 +281,7 @@ function initEventListeners() {
         body: JSON.stringify({ status: e.target.value })
       });
       currentArticle.reading_status = e.target.value;
+      renderDoneButton();
       showToast(`Status: ${e.target.value}`);
       loadArticles();
     } catch {
@@ -439,7 +446,7 @@ function setView(view) {
   renderTagList();
 }
 
-const VIEW_NAMES = { unread: 'My list', favorites: 'Favourites', archive: 'Archive' };
+const VIEW_NAMES = { unread: 'My list', favorites: 'Favourites', done: 'Done' };
 
 function renderActiveFilter() {
   const bar = document.getElementById('activeFilter');
@@ -461,11 +468,11 @@ async function loadArticles() {
     let url = '/api/articles?';
 
     if (currentView === 'unread') {
-      url += 'archived=false';
+      url += 'done=false';
     } else if (currentView === 'favorites') {
       url += 'favorite=true';
-    } else if (currentView === 'archive') {
-      url += 'archived=true';
+    } else if (currentView === 'done') {
+      url += 'done=true';
     }
 
     if (currentTag) {
@@ -476,12 +483,13 @@ async function loadArticles() {
       url += `&source=${encodeURIComponent(currentSource)}`;
     }
 
-    const response = await authFetch(url);
+    // Counts first-or-alongside, so an empty My list can tell "nothing saved"
+    // apart from "everything is done".
+    const [response] = await Promise.all([authFetch(url), updateCounts()]);
     allArticles = await response.json();
 
     renderArticles(allArticles);
     renderActiveFilter();
-    updateCounts();
   } catch (error) {
     list.innerHTML = '<div class="error">Failed to load articles</div>';
   }
@@ -518,14 +526,15 @@ function renderArticles(articles) {
       ? `<span class="reading-status-badge status-${escapeHtml(article.reading_status)}">${escapeHtml(article.reading_status)}</span>`
       : '';
     const fav = article.favorite ? 'Remove from favourites' : 'Add to favourites';
-    const arc = article.archived ? 'Move back to My list' : 'Archive';
+    const done = isDone(article);
+    const doneTitle = doneLabel(done);
     return `
     <div class="article-card" data-id="${article.id}">
       <div class="article-header">
         <h3 class="article-title">${escapeHtml(article.title)}</h3>
         <div class="article-actions">
           <button onclick="toggleFavorite(${article.id}, ${article.favorite})" class="${article.favorite ? 'active' : ''}" aria-label="${fav}" title="${fav}" aria-pressed="${article.favorite ? 'true' : 'false'}">${ICONS.star}</button>
-          <button onclick="toggleArchive(${article.id}, ${article.archived})" aria-label="${arc}" title="${arc}">${article.archived ? ICONS.unarchive : ICONS.archive}</button>
+          <button onclick="toggleDone(${article.id}, ${done})" aria-label="${doneTitle}" title="${doneTitle}">${done ? ICONS.undo : ICONS.done}</button>
         </div>
       </div>
       <div class="article-meta">
@@ -566,15 +575,18 @@ function emptyStateHtml() {
     action = '';
   } else if (currentTag) {
     title = 'Nothing here';
-    text = `No ${currentView === 'archive' ? 'archived ' : ''}articles are tagged “${escapeHtml(currentTag)}”${currentSource ? ' from this source' : ''}.`;
+    text = `No ${currentView === 'done' ? 'finished ' : ''}articles are tagged “${escapeHtml(currentTag)}”${currentSource ? ' from this source' : ''}.`;
     action = `<button class="btn btn-secondary" onclick="filterByTag('${escapeJsAttr(currentTag)}')">Show all articles</button>`;
   } else if (currentView === 'favorites') {
     title = 'No favourites yet';
     text = 'Tap the star on an article to keep it here.';
     action = '';
-  } else if (currentView === 'archive') {
-    title = 'The archive is empty';
-    text = 'Articles you archive move here, out of My list.';
+  } else if (currentView === 'unread' && !currentSource && libraryCounts && libraryCounts.done > 0) {
+    title = 'All caught up';
+    text = `Nothing left in My list. ${libraryCounts.done === 1 ? 'One article is' : `${libraryCounts.done} articles are`} in Done.`;
+  } else if (currentView === 'done') {
+    title = 'Nothing finished yet';
+    text = 'Mark an article as done — or set it to Read or Reviewed — and it moves here, out of My list.';
     action = '';
   } else if (currentSource) {
     title = 'Nothing from this source';
@@ -652,10 +664,7 @@ async function openReader(id) {
     favBtn.classList.toggle('active', currentArticle.favorite === 1);
     favBtn.setAttribute('aria-pressed', currentArticle.favorite === 1 ? 'true' : 'false');
     favBtn.setAttribute('aria-label', currentArticle.favorite ? 'Remove from favourites' : 'Add to favourites');
-    const arcBtn = document.getElementById('archiveBtn');
-    arcBtn.innerHTML = currentArticle.archived ? ICONS.unarchive : ICONS.archive;
-    arcBtn.setAttribute('aria-label', currentArticle.archived ? 'Move back to My list' : 'Archive');
-    arcBtn.title = arcBtn.getAttribute('aria-label');
+    renderDoneButton();
     favBtn.title = favBtn.getAttribute('aria-label');
 
     // Render tags
@@ -676,7 +685,7 @@ async function openReader(id) {
 
     // Setup action listeners
     document.getElementById('favoriteBtn').onclick = () => toggleFavorite(currentArticle.id, currentArticle.favorite);
-    document.getElementById('archiveBtn').onclick = () => toggleArchive(currentArticle.id, currentArticle.archived);
+    document.getElementById('doneBtn').onclick = () => toggleDone(currentArticle.id, isDone(currentArticle));
     document.getElementById('deleteBtn').onclick = () => deleteArticle(currentArticle.id);
   } catch (error) {
     showToast('Failed to load article');
@@ -720,19 +729,38 @@ async function toggleFavorite(id, currentState) {
   }
 }
 
-async function toggleArchive(id, currentState) {
+function renderDoneButton() {
+  const btn = document.getElementById('doneBtn');
+  const done = isDone(currentArticle);
+  btn.innerHTML = done ? ICONS.undo : ICONS.done;
+  btn.setAttribute('aria-label', doneLabel(done));
+  btn.title = doneLabel(done);
+}
+
+// Marking done sets the status to Read; moving back sets it to Unread. Either
+// way the article changes view, so the list reloads (and the counts with it).
+async function toggleDone(id, currentlyDone) {
+  const status = currentlyDone ? 'unread' : 'read';
   try {
-    await authFetch(`/api/articles/${id}`, {
+    const res = await authFetch(`/api/articles/${id}/reading-status`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ archived: !currentState })
+      body: JSON.stringify({ status })
     });
+    if (!res.ok) throw new Error(String(res.status));
+    showToast(currentlyDone ? 'Moved back to My list' : 'Marked as read');
     loadArticles();
     if (currentArticle && currentArticle.id === id) {
-      closeReader();
+      if (currentlyDone) {
+        currentArticle.reading_status = status;
+        document.getElementById('readingStatusSelect').value = status;
+        renderDoneButton();
+      } else {
+        closeReader();
+      }
     }
   } catch (error) {
-    showToast('Failed to update archive status');
+    showToast('Failed to update reading status');
   }
 }
 
@@ -915,14 +943,22 @@ async function importFromPocket() {
   }
 }
 
-function updateCounts() {
-  const unreadCount = allArticles.filter(a => !a.archived).length;
-  const favCount = allArticles.filter(a => a.favorite).length;
-  const archiveCount = allArticles.filter(a => a.archived).length;
+// Counts come from the server: the list loaded on screen only ever holds one
+// view, so counting it gave 0 for every view but the current one.
+let libraryCounts = null;
 
-  document.getElementById('unreadCount').textContent = unreadCount;
-  document.getElementById('favCount').textContent = favCount;
-  document.getElementById('archiveCount').textContent = archiveCount;
+async function updateCounts() {
+  try {
+    const res = await authFetch('/api/articles/counts');
+    if (!res.ok) return;
+    const counts = await res.json();
+    libraryCounts = counts;
+    document.getElementById('unreadCount').textContent = counts.myList;
+    document.getElementById('favCount').textContent = counts.favorites;
+    document.getElementById('doneCount').textContent = counts.done;
+  } catch {
+    // Counts are decoration; a failure here should not break the list.
+  }
 }
 
 let toastTimer = null;

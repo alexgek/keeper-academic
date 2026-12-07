@@ -71,7 +71,7 @@ content.
 Because Keeper runs on Workers, your phone reaches it at the same URL as your
 laptop — no local network configuration, no port forwarding, no tunnel.
 
-On a phone the library has a bottom bar (List, Favourites, **Save**, Archive,
+On a phone the library has a bottom bar (List, Favourites, **Save**, Done,
 Tags & more). **Save** opens a sheet with a one-tap **Paste** button and the tag
 field.
 

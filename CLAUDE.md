@@ -123,7 +123,8 @@ Tables: `articles`, `tags`, `article_tags`, `articles_fts` (FTS5), `article_insi
 
 ### API Pattern
 All API routes under `/api/*` require auth (`503` if `KEEPER_TOKEN` is unset). Routes follow REST conventions:
-- `GET/POST /api/articles` - list/create (POST accepts `source: 'vibe'` for Range Vibe entries)
+- `GET/POST /api/articles` - list/create (POST accepts `source: 'vibe'` for Range Vibe entries). GET filters: `done=true|false` (My list vs Done), `favorite=true`, `tag`, `source`, `readingStatus`
+- `GET /api/articles/counts` - sidebar counts for the whole library: `{ myList, done, favorites }`
 - `GET /api/articles/search?q=` - FTS5 full-text search
 - `GET/PATCH/DELETE /api/articles/:id` - read/update/delete
 - `POST /api/articles/:id/tags` - add a tag; name goes in the JSON body (`{ tag }`), **not** the path
@@ -167,7 +168,7 @@ and friends. The two files have no shared source — **change both or neither.**
 
 ### Mobile Responsive
 - **Breakpoints**: 768px (tablet) and 480px (phone) in `public/styles.css`
-- **Bottom bar** (≤768px): List / Favourites / Save / Archive / Tags & more. Save opens the save sheet (`#saveSheet`, one-tap clipboard paste); "Tags & more" opens the sidebar as a drawer from the right. The sidebar's add form and view list are hidden on phones
+- **Bottom bar** (≤768px): List / Favourites / Save / Done / Tags & more. Save opens the save sheet (`#saveSheet`, one-tap clipboard paste); "Tags & more" opens the sidebar as a drawer from the right. The sidebar's add form and view list are hidden on phones
 - **Reader**: Full-screen overlay on mobile; its action bar moves to the bottom (CSS `order`) for thumb reach
 - **Modals** become bottom sheets on phones. Only `.modal.sheet` and Tidy close on a scrim tap — Range Vibe and Zotero don't, so a stray tap can't discard work
 - **Grid**: Single column on phones, 200px min on tablets
@@ -201,3 +202,4 @@ and friends. The two files have no shared source — **change both or neither.**
 23. **Tags are case-sensitive in D1, so the code compensates** - `tags.name` is `UNIQUE` without `NOCASE`. `tagDb.create()` reuses an existing case variant (exact match first), and the tag field always commits the stored spelling. Typo checks are client-side only (`tagtools.js`); the server never rejects an unusual tag
 24. **Firefox for Android has no Web Share Target** - Keeper can't appear in Firefox's share menu as a web page. The routes are: install the PWA via Chrome (its WebAPK shows in the system share sheet, which Firefox uses), the clipboard paste on `/mobile.html`, or the Firefox extension (manifest declares `gecko_android`; needs AMO signing). See EXTENSIONS.md
 25. **The save page must not close before the save lands** - closing the page mid-request can cancel the Worker. `applyTags()` in `mobile.html` always awaits the save promise first
+26. **There is no Archive: "Done" is a reading status** - My list shows `unread`/`reading` (and `NULL`); Done shows `read`/`reviewed` (`DONE_STATUSES` in `src/database.js`, mirrored in `public/app.js` — a test keeps the two equal). The tick button sets `read`; "Move back to My list" sets `unread`. The Pocket-era `archived` column is still in the table but nothing reads or writes it: migration 0004 turned every archived-but-unfinished article into `read`, so the flag and the status could no longer disagree. Existing installs must apply it after pulling (`npx wrangler d1 migrations apply keeper-db --remote`) or archived articles reappear in My list. Don't reintroduce a second "done" flag. Sidebar counts come from `GET /api/articles/counts`, not from the loaded list (which only ever holds one view, so counting it showed 0 for the others)

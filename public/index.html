@@ -20,8 +20,8 @@
   <svg width="0" height="0" style="position:absolute" aria-hidden="true">
     <symbol id="i-back" viewBox="0 0 24 24"><path d="M15 18l-6-6 6-6"/></symbol>
     <symbol id="i-star" viewBox="0 0 24 24"><path d="M12 3.6l2.55 5.2 5.75.84-4.16 4.05.98 5.72L12 16.7l-5.12 2.7.98-5.72L3.7 9.64l5.75-.84z"/></symbol>
-    <symbol id="i-archive" viewBox="0 0 24 24"><path d="M3.5 4.5h17v3h-17zM5 7.5v12h14v-12M10 11.5h4"/></symbol>
-    <symbol id="i-unarchive" viewBox="0 0 24 24"><path d="M3.5 4.5h17v3h-17zM5 7.5v12h14v-12M12 17.5v-6M9.5 14l2.5-2.5 2.5 2.5"/></symbol>
+    <symbol id="i-done" viewBox="0 0 24 24"><path d="M4.5 12.5l5 5L19.5 7"/></symbol>
+    <symbol id="i-undo" viewBox="0 0 24 24"><path d="M9 14L4.5 9.5 9 5M4.5 9.5h10a5 5 0 010 10H11"/></symbol>
     <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M9.5 7V4.5h5V7M6.5 7l1 13h9l1-13"/></symbol>
     <symbol id="i-external" viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-9 9M18 14v6H4V6h6"/></symbol>
     <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
@@ -57,9 +57,9 @@
           <span class="nav-label">Favourites</span>
           <span class="count" id="favCount">0</span>
         </a>
-        <a href="#" class="nav-item" data-view="archive">
-          <span class="nav-label">Archive</span>
-          <span class="count" id="archiveCount">0</span>
+        <a href="#" class="nav-item" data-view="done">
+          <span class="nav-label">Done</span>
+          <span class="count" id="doneCount">0</span>
         </a>
       </nav>
 
@@ -130,7 +130,7 @@
             <option value="reviewed">Reviewed</option>
           </select>
           <button id="favoriteBtn" class="btn-icon" aria-label="Favourite" aria-pressed="false"><svg class="icon"><use href="#i-star"/></svg></button>
-          <button id="archiveBtn" class="btn-icon" aria-label="Archive"><svg class="icon"><use href="#i-archive"/></svg></button>
+          <button id="doneBtn" class="btn-icon" aria-label="Mark as done"><svg class="icon"><use href="#i-done"/></svg></button>
           <a id="originalLink" class="btn-icon" aria-label="Open original" target="_blank" rel="noopener noreferrer"><svg class="icon"><use href="#i-external"/></svg></a>
           <button id="deleteBtn" class="btn-icon btn-danger-icon" aria-label="Delete"><svg class="icon"><use href="#i-trash"/></svg></button>
         </div>
@@ -172,7 +172,7 @@
       <button class="bottom-item active" data-view="unread"><svg class="icon"><use href="#i-lines"/></svg><span>List</span></button>
       <button class="bottom-item" data-view="favorites"><svg class="icon"><use href="#i-star"/></svg><span>Favourites</span></button>
       <button class="bottom-save" id="bottomSaveBtn" aria-label="Save a link"><svg class="icon"><use href="#i-plus"/></svg></button>
-      <button class="bottom-item" data-view="archive"><svg class="icon"><use href="#i-archive"/></svg><span>Archive</span></button>
+      <button class="bottom-item" data-view="done"><svg class="icon"><use href="#i-done"/></svg><span>Done</span></button>
       <button class="bottom-item" id="bottomMoreBtn"><svg class="icon"><use href="#i-more"/></svg><span>Tags &amp; more</span></button>
     </nav>
   </div>

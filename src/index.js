@@ -189,7 +189,7 @@ app.get('/api/articles', async (c) => {
     const { articleDb } = getDb(c);
     const url = new URL(c.req.url);
     const filters = {
-      archived: url.searchParams.get('archived') === 'true' ? true : url.searchParams.get('archived') === 'false' ? false : undefined,
+      done: url.searchParams.get('done') === 'true' ? true : url.searchParams.get('done') === 'false' ? false : undefined,
       favorite: url.searchParams.get('favorite') === 'true' ? true : undefined,
       tag: url.searchParams.get('tag') || undefined,
       source: url.searchParams.get('source') || undefined,
@@ -204,6 +204,16 @@ app.get('/api/articles', async (c) => {
 });
 
 // Get articles in a date range (for Range Vibe)
+// Sidebar counts: My list, Done, Favourites
+app.get('/api/articles/counts', async (c) => {
+  try {
+    const { articleDb } = getDb(c);
+    return json(await articleDb.counts());
+  } catch (error) {
+    return errorResponse(error);
+  }
+});
+
 app.get('/api/articles/range', async (c) => {
   try {
     const { insightsDb } = getDb(c);
@@ -318,9 +328,9 @@ app.post('/api/articles', async (c) => {
 app.patch('/api/articles/:id', async (c) => {
   try {
     const { articleDb } = getDb(c);
-    const { title, archived, favorite } = await c.req.json();
+    const { title, favorite } = await c.req.json();
     const id = parseInt(c.req.param('id'));
-    await articleDb.update(id, { title, archived, favorite });
+    await articleDb.update(id, { title, favorite });
     const article = await articleDb.findById(id);
     return json(article);
   } catch (error) {

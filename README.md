@@ -17,7 +17,8 @@ searchable place.
 - Save any URL — content extracted with Mozilla Readability into a clean,
   distraction-free reader
 - Full-text search across titles, content, authors and sources (SQLite FTS5)
-- Tags, favourites and archive
+- Tags, favourites, and reading status (unread / reading / read / reviewed);
+  finished articles move from My list to Done
 - Graceful fallback when a site blocks extraction: the URL, title and source
   are still saved, so nothing is lost
 - Import your existing Pocket export — CSV or HTML, with tags carried over and

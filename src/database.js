@@ -9,11 +9,19 @@
 // single article by id when it needs the body.
 const LIST_COLUMNS = [
   'a.id', 'a.url', 'a.title', 'a.excerpt', 'a.author', 'a.site_name',
-  'a.word_count', 'a.reading_time', 'a.archived', 'a.favorite',
+  'a.word_count', 'a.reading_time', 'a.favorite',
   'a.created_at', 'a.updated_at', 'a.source', 'a.zotero_key', 'a.doi',
   'a.item_type', 'a.publication', 'a.abstract', 'a.reading_status',
   'a.reading_status_updated_at'
 ].join(', ');
+
+// An article is "done" — out of My list, in the Done view — when its reading
+// status says so. This replaced a separate `archived` flag (migration 0004),
+// which tracked the same thing independently and could disagree with it.
+// `reading_status` can be NULL on rows written before migration 0003's
+// default applied, so NULL counts as unread.
+export const DONE_STATUSES = ['read', 'reviewed'];
+const DONE_SQL = `COALESCE(a.reading_status, 'unread') IN (${DONE_STATUSES.map(s => `'${s}'`).join(', ')})`;
 
 // --- FTS5 sync helpers ---
 //
@@ -137,9 +145,8 @@ export function createArticleDb(db) {
 
       const conditions = [];
 
-      if (filters.archived !== undefined) {
-        conditions.push('a.archived = ?');
-        params.push(filters.archived ? 1 : 0);
+      if (filters.done !== undefined) {
+        conditions.push(filters.done ? DONE_SQL : `NOT ${DONE_SQL}`);
       }
 
       if (filters.favorite !== undefined) {
@@ -197,10 +204,6 @@ export function createArticleDb(db) {
         fields.push('title = ?');
         params.push(updates.title);
       }
-      if (updates.archived !== undefined) {
-        fields.push('archived = ?');
-        params.push(updates.archived ? 1 : 0);
-      }
       if (updates.favorite !== undefined) {
         fields.push('favorite = ?');
         params.push(updates.favorite ? 1 : 0);
@@ -233,6 +236,20 @@ export function createArticleDb(db) {
         'UPDATE articles SET content = ?, word_count = ?, reading_time = ?, updated_at = ? WHERE id = ?'
       ).bind(content, wordCount, readingTime, Date.now(), id).run();
       await insertFts(db, id);
+    },
+
+    // Sidebar counts for the whole library. Computed here rather than from
+    // whichever list the client last loaded, which only ever held one view.
+    async counts() {
+      const row = await db.prepare(
+        `SELECT COUNT(*) AS total,
+                COALESCE(SUM(CASE WHEN ${DONE_SQL} THEN 1 ELSE 0 END), 0) AS done,
+                COALESCE(SUM(a.favorite), 0) AS favorites
+         FROM articles a`
+      ).first();
+      const total = row?.total || 0;
+      const done = row?.done || 0;
+      return { myList: total - done, done, favorites: row?.favorites || 0 };
     },
 
     async updateReadingStatus(id, status) {
