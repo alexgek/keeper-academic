@@ -13,7 +13,7 @@ mitigated in code and needs an account-level rule to be fully closed. Verify wit
 
 ```bash
 npm install
-npm test          # 19 tests, no dependencies beyond Node's built-in runner
+npm test          # expect all green; 19 of the tests cover these fixes
 ```
 
 **Auth fails closed.** With no `KEEPER_TOKEN` set, `/api/*` returns `503` rather
