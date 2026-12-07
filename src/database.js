@@ -306,10 +306,43 @@ export function createInsightsDb(db) {
 
 export function createTagDb(db) {
   return {
+    // `tags.name` is UNIQUE but case-sensitive, so a plain INSERT OR IGNORE
+    // happily creates "Research" next to "research". Reuse an existing
+    // spelling when one matches case-insensitively; an exact match wins.
     async create(name) {
+      const exact = await db.prepare('SELECT id FROM tags WHERE name = ?').bind(name).first();
+      if (exact) return exact.id;
+      const variant = await db.prepare(
+        'SELECT id FROM tags WHERE name = ? COLLATE NOCASE ORDER BY id LIMIT 1'
+      ).bind(name).first();
+      if (variant) return variant.id;
       await db.prepare('INSERT OR IGNORE INTO tags (name) VALUES (?)').bind(name).run();
-      const tag = await db.prepare('SELECT * FROM tags WHERE name = ?').bind(name).first();
+      const tag = await db.prepare('SELECT id FROM tags WHERE name = ?').bind(name).first();
       return tag.id;
+    },
+
+    // Fold tag `fromName` into `toName` across every article, then drop it.
+    // If `toName` does not exist yet this is a plain rename. Returns null when
+    // `fromName` does not exist. The three writes go in one batch, which D1
+    // runs as a single transaction, so a failure cannot leave articles
+    // half-moved.
+    async merge(fromName, toName) {
+      const from = await db.prepare('SELECT id, name FROM tags WHERE name = ?').bind(fromName).first();
+      if (!from) return null;
+      const target = await db.prepare('SELECT id, name FROM tags WHERE name = ?').bind(toName).first();
+      if (!target) {
+        await db.prepare('UPDATE tags SET name = ? WHERE id = ?').bind(toName, from.id).run();
+        return { from: from.name, to: toName, renamed: true };
+      }
+      await db.batch([
+        db.prepare(
+          `INSERT OR IGNORE INTO article_tags (article_id, tag_id)
+           SELECT article_id, ? FROM article_tags WHERE tag_id = ?`
+        ).bind(target.id, from.id),
+        db.prepare('DELETE FROM article_tags WHERE tag_id = ?').bind(from.id),
+        db.prepare('DELETE FROM tags WHERE id = ?').bind(from.id)
+      ]);
+      return { from: from.name, to: target.name, renamed: false };
     },
 
     async list() {

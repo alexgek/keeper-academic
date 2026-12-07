@@ -5,6 +5,13 @@ let currentArticle = null;
 let allArticles = [];
 let allTags = [];
 let zoteroPreviewItems = [];
+let tagFields = {}; // chip tag fields from tagtools.js, keyed by where they live
+
+const ICONS = {
+  star: '<svg class="icon" aria-hidden="true"><use href="#i-star"/></svg>',
+  archive: '<svg class="icon" aria-hidden="true"><use href="#i-archive"/></svg>',
+  unarchive: '<svg class="icon" aria-hidden="true"><use href="#i-unarchive"/></svg>'
+};
 
 // --- Auth helpers ---
 function getToken() {
@@ -66,9 +73,18 @@ function initLogin() {
         return;
       }
       localStorage.setItem('keeper_token', token);
+      // A link shared to mobile.html before logging in waits here; take the
+      // user straight back to it.
+      const pending = localStorage.getItem('keeper_pending_url');
+      if (pending) {
+        localStorage.removeItem('keeper_pending_url');
+        window.location.href = '/mobile.html?url=' + encodeURIComponent(pending);
+        return;
+      }
       document.getElementById('loginScreen').classList.add('hidden');
       document.querySelector('.app').style.display = 'flex';
       loginError.style.display = 'none';
+      initEventListeners();
       loadArticles();
       loadTags();
     } catch {
@@ -76,43 +92,84 @@ function initLogin() {
     }
   }
 
-  loginBtn.addEventListener('click', attemptLogin);
-  loginInput.addEventListener('keypress', (e) => {
-    if (e.key === 'Enter') attemptLogin();
-  });
+  // The button is the form's submit button, so Enter and tap both land here.
+  loginBtn.closest('form').addEventListener('submit', attemptLogin);
 }
 
 // Initialize app
 document.addEventListener('DOMContentLoaded', async () => {
   initLogin();
   const authed = await checkAuth();
-  if (!authed) return;
+  if (!authed) {
+    document.getElementById('loginToken').focus();
+    return;
+  }
 
   initEventListeners();
   loadArticles();
   loadTags();
 });
 
+let listenersReady = false;
+
 function initEventListeners() {
-  // Add article
-  document.getElementById('addBtn').addEventListener('click', addArticle);
-  document.getElementById('urlInput').addEventListener('keypress', (e) => {
-    if (e.key === 'Enter') addArticle();
+  if (listenersReady) return;
+  listenersReady = true;
+
+  // Tag fields with suggestions and typo checks (public/tagtools.js).
+  // The sidebar form submits itself (see index.html); Enter on an empty tag
+  // field saves as well.
+  const getTags = () => allTags;
+  tagFields.add = KeeperTags.attach(document.getElementById('addTagsInput'), {
+    getTags, onSubmit: addArticle
   });
-  document.getElementById('addTagsInput').addEventListener('keypress', (e) => {
-    if (e.key === 'Enter') addArticle();
+  tagFields.sheet = KeeperTags.attach(document.getElementById('sheetTags'), {
+    getTags, quickContainer: document.getElementById('sheetQuickTags'),
+    onSubmit: () => document.getElementById('saveSheetForm').requestSubmit()
+  });
+  tagFields.modal = KeeperTags.attach(document.getElementById('tagInput'), {
+    getTags, quickContainer: document.getElementById('tagModalQuick'), onSubmit: addTags
   });
 
-  // Navigation
-  document.querySelectorAll('.nav-item').forEach(item => {
+  // Navigation: the sidebar list on wide screens, the bottom bar on phones.
+  document.querySelectorAll('.nav-item, .bottom-item[data-view]').forEach(item => {
     item.addEventListener('click', (e) => {
       e.preventDefault();
-      document.querySelectorAll('.nav-item').forEach(i => i.classList.remove('active'));
-      item.classList.add('active');
-      currentView = item.dataset.view;
-      currentTag = null;
-      closeSidebar();
-      loadArticles();
+      setView(item.dataset.view);
+    });
+  });
+  document.getElementById('bottomMoreBtn').addEventListener('click', toggleSidebar);
+  document.getElementById('bottomSaveBtn').addEventListener('click', openSaveSheet);
+
+  // Save sheet
+  document.getElementById('saveSheetForm').addEventListener('submit', (e) => {
+    e.preventDefault();
+    saveFromSheet();
+  });
+  document.getElementById('sheetCancelBtn').addEventListener('click', closeSaveSheet);
+  document.getElementById('sheetPasteBtn').addEventListener('click', pasteIntoSheet);
+
+  // Tags: filter and tidy
+  document.getElementById('tagFilter').addEventListener('input', renderTagList);
+  document.getElementById('tidyTagsBtn').addEventListener('click', openTidyTags);
+  document.getElementById('tidyCloseBtn').addEventListener('click', () => {
+    document.getElementById('tidyModal').classList.add('hidden');
+  });
+
+  // Escape closes the topmost sheet, then the reader, then the drawer.
+  // A tap on the dimmed area around a modal closes it too.
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape' || e.defaultPrevented) return;
+    const open = [...document.querySelectorAll('.modal:not(.hidden)')].pop();
+    if (open) { open.classList.add('hidden'); return; }
+    if (!document.getElementById('readerPanel').classList.contains('hidden')) { closeReader(); return; }
+    closeSidebar();
+  });
+  // Only for the short sheets: a stray tap must not throw away a Range Vibe
+  // or a Zotero preview.
+  document.querySelectorAll('.modal.sheet, #tidyModal').forEach(modal => {
+    modal.addEventListener('click', (e) => {
+      if (e.target === modal) modal.classList.add('hidden');
     });
   });
 
@@ -260,14 +317,21 @@ function initEventListeners() {
 
 async function addArticle() {
   const input = document.getElementById('urlInput');
-  const tagsInput = document.getElementById('addTagsInput');
-  const url = input.value.trim();
-  const tags = tagsInput.value.split(',').map(t => t.trim()).filter(t => t);
+  const url = KeeperShare.extractUrl(input.value) || input.value.trim();
+  if (!url) { input.focus(); return; }
 
-  if (!url) return;
+  if (await saveArticle(url, tagFields.add.getValues())) {
+    input.value = '';
+    tagFields.add.clear();
+  }
+}
 
+// POST a link with tags. Returns true when the link is in the library
+// afterwards — including when it was already there, in which case the tags
+// are added to the existing entry rather than dropped.
+async function saveArticle(url, tags) {
   try {
-    showToast('Adding article...');
+    showToast('Saving…');
     const response = await authFetch('/api/articles', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -275,23 +339,118 @@ async function addArticle() {
     });
 
     if (response.status === 409) {
-      showToast('Article already exists');
-      return;
+      const { id } = await response.json();
+      if (id && tags.length) {
+        for (const tag of tags) {
+          await authFetch(`/api/articles/${id}/tags`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ tag })
+          });
+        }
+        showToast('Already in your library. Tags added.', { saved: true });
+      } else {
+        showToast('Already in your library');
+      }
+      loadArticles();
+      loadTags();
+      return true;
     }
 
     if (!response.ok) {
-      const error = await response.json();
-      throw new Error(error.error);
+      const error = await response.json().catch(() => ({}));
+      throw new Error(error.error || `server answered ${response.status}`);
     }
 
-    input.value = '';
-    tagsInput.value = '';
-    showToast('Article added successfully');
+    showToast('Saved', { saved: true });
     loadArticles();
     loadTags();
+    return true;
   } catch (error) {
-    showToast('Failed to add article: ' + error.message);
+    showToast('Not saved: ' + error.message);
+    return false;
   }
+}
+
+// --- Save sheet (phones; the bottom bar's Save button) ---
+
+function openSaveSheet() {
+  closeSidebar();
+  document.getElementById('sheetUrl').value = '';
+  tagFields.sheet.clear();
+  document.getElementById('saveSheet').classList.remove('hidden');
+  document.getElementById('sheetUrl').focus();
+}
+
+function closeSaveSheet() {
+  document.getElementById('saveSheet').classList.add('hidden');
+}
+
+// One tap instead of long-press → Paste. Firefox for Android shows its own
+// small "Paste" confirmation the first time; that is the browser, not us.
+async function pasteIntoSheet() {
+  const field = document.getElementById('sheetUrl');
+  try {
+    const text = await navigator.clipboard.readText();
+    const url = KeeperShare.extractUrl(text);
+    if (url) {
+      field.value = url;
+      tagFields.sheet.focus();
+    } else {
+      showToast('The clipboard has no link in it');
+      field.focus();
+    }
+  } catch {
+    showToast('This browser did not allow reading the clipboard. Long-press the field to paste.');
+    field.focus();
+  }
+}
+
+async function saveFromSheet() {
+  const field = document.getElementById('sheetUrl');
+  const url = KeeperShare.extractUrl(field.value);
+  if (!url) {
+    showToast('That does not look like a link');
+    field.focus();
+    return;
+  }
+  const btn = document.getElementById('sheetSaveBtn');
+  btn.disabled = true;
+  btn.textContent = 'Saving…';
+  try {
+    if (await saveArticle(url, tagFields.sheet.getValues())) closeSaveSheet();
+  } finally {
+    btn.disabled = false;
+    btn.textContent = 'Save';
+  }
+}
+
+// --- Views ---
+
+function setView(view) {
+  currentView = view;
+  currentTag = null;
+  document.querySelectorAll('.nav-item, .bottom-item[data-view]').forEach(i => {
+    i.classList.toggle('active', i.dataset.view === view);
+  });
+  closeSidebar();
+  closeReader();
+  loadArticles();
+  renderTagList();
+}
+
+const VIEW_NAMES = { unread: 'My list', favorites: 'Favourites', archive: 'Archive' };
+
+function renderActiveFilter() {
+  const bar = document.getElementById('activeFilter');
+  if (!currentTag) {
+    bar.hidden = true;
+    bar.textContent = '';
+    return;
+  }
+  bar.innerHTML = `<span>Tagged</span><span class="tag"><span>${escapeHtml(currentTag)}</span></span>
+    <button class="link-btn" type="button" onclick="filterByTag('${escapeJsAttr(currentTag)}')">Show all</button>`;
+  bar.hidden = false;
 }
 
 async function loadArticles() {
@@ -321,6 +480,7 @@ async function loadArticles() {
     allArticles = await response.json();
 
     renderArticles(allArticles);
+    renderActiveFilter();
     updateCounts();
   } catch (error) {
     list.innerHTML = '<div class="error">Failed to load articles</div>';
@@ -344,13 +504,7 @@ function renderArticles(articles) {
   const list = document.getElementById('articlesList');
 
   if (articles.length === 0) {
-    list.innerHTML = `
-      <div class="empty-state">
-        <div class="empty-state-icon">📚</div>
-        <h2>No articles yet</h2>
-        <p>Add URLs above to start building your library</p>
-      </div>
-    `;
+    list.innerHTML = emptyStateHtml();
     return;
   }
 
@@ -363,27 +517,30 @@ function renderArticles(articles) {
     const statusBadge = article.reading_status && article.reading_status !== 'unread'
       ? `<span class="reading-status-badge status-${escapeHtml(article.reading_status)}">${escapeHtml(article.reading_status)}</span>`
       : '';
+    const fav = article.favorite ? 'Remove from favourites' : 'Add to favourites';
+    const arc = article.archived ? 'Move back to My list' : 'Archive';
     return `
     <div class="article-card" data-id="${article.id}">
-      ${sourceBadge}
       <div class="article-header">
         <h3 class="article-title">${escapeHtml(article.title)}</h3>
         <div class="article-actions">
-          ${statusBadge}
-          <button onclick="toggleFavorite(${article.id}, ${article.favorite})" class="${article.favorite ? 'active' : ''}" title="Favorite">${article.favorite ? '★' : '☆'}</button>
-          <button onclick="toggleArchive(${article.id}, ${article.archived})" title="${article.archived ? 'Unarchive' : 'Archive'}">📦</button>
+          <button onclick="toggleFavorite(${article.id}, ${article.favorite})" class="${article.favorite ? 'active' : ''}" aria-label="${fav}" title="${fav}" aria-pressed="${article.favorite ? 'true' : 'false'}">${ICONS.star}</button>
+          <button onclick="toggleArchive(${article.id}, ${article.archived})" aria-label="${arc}" title="${arc}">${article.archived ? ICONS.unarchive : ICONS.archive}</button>
         </div>
       </div>
       <div class="article-meta">
-        ${escapeHtml(article.site_name || article.publication || '')} ${article.reading_time ? `· ${article.reading_time} min read` : ''}${article.doi ? ` · ${escapeHtml(article.doi)}` : ''}
+        ${sourceBadge}
+        ${article.site_name || article.publication ? `<span>${escapeHtml(article.site_name || article.publication)}</span>` : ''}
+        ${article.reading_time ? `<span>${article.reading_time} min</span>` : ''}
+        ${statusBadge}
       </div>
       <div class="article-excerpt">${escapeHtml(truncate(article.excerpt || article.abstract || '', 200))}</div>
       ${article.tags ? `
         <div class="article-tags">
           ${article.tags.split(',').map(tag => `<span class="tag"><span onclick="filterByTag('${escapeJsAttr(tag)}')">${escapeHtml(tag)}</span><button class="tag-edit" onclick="event.stopPropagation();renameTag(${article.id},'${escapeJsAttr(tag)}')" title="Rename">✎</button><button class="tag-remove" onclick="event.stopPropagation();removeTag(${article.id},'${escapeJsAttr(tag)}')" title="Remove">×</button></span>`).join('')}
-          <button class="add-tag-btn" onclick="openTagModal(${article.id})">+ Add tag</button>
+          <button class="add-tag-btn" onclick="openTagModal(${article.id})">+ Tag</button>
         </div>
-      ` : `<div class="article-tags"><button class="add-tag-btn" onclick="openTagModal(${article.id})">+ Add tag</button></div>`}
+      ` : `<div class="article-tags"><button class="add-tag-btn" onclick="openTagModal(${article.id})">+ Tag</button></div>`}
     </div>
   `;}).join('');
 
@@ -395,6 +552,36 @@ function renderArticles(articles) {
       }
     });
   });
+}
+
+// An empty list is a prompt to act, and says which filter is emptying it.
+function emptyStateHtml() {
+  const search = document.getElementById('searchInput').value.trim();
+  let title = 'Nothing saved yet';
+  let text = 'Save a link and it will appear here, ready to read.';
+  let action = '<button class="btn btn-primary" onclick="openSaveSheet()">Save a link</button>';
+  if (search) {
+    title = 'No matches';
+    text = `Nothing in your library mentions “${escapeHtml(search)}”.`;
+    action = '';
+  } else if (currentTag) {
+    title = 'Nothing here';
+    text = `No ${currentView === 'archive' ? 'archived ' : ''}articles are tagged “${escapeHtml(currentTag)}”${currentSource ? ' from this source' : ''}.`;
+    action = `<button class="btn btn-secondary" onclick="filterByTag('${escapeJsAttr(currentTag)}')">Show all articles</button>`;
+  } else if (currentView === 'favorites') {
+    title = 'No favourites yet';
+    text = 'Tap the star on an article to keep it here.';
+    action = '';
+  } else if (currentView === 'archive') {
+    title = 'The archive is empty';
+    text = 'Articles you archive move here, out of My list.';
+    action = '';
+  } else if (currentSource) {
+    title = 'Nothing from this source';
+    text = 'Choose All under Source to see everything.';
+    action = '';
+  }
+  return `<div class="empty-state"><h2>${title}</h2><p>${text}</p>${action}</div>`;
 }
 
 async function openReader(id) {
@@ -461,17 +648,24 @@ async function openReader(id) {
     document.getElementById('readingStatusSelect').value = currentArticle.reading_status || 'unread';
 
     // Update action buttons
-    document.getElementById('favoriteBtn').classList.toggle('active', currentArticle.favorite === 1);
-    document.getElementById('archiveBtn').textContent = currentArticle.archived ? '📂' : '📦';
+    const favBtn = document.getElementById('favoriteBtn');
+    favBtn.classList.toggle('active', currentArticle.favorite === 1);
+    favBtn.setAttribute('aria-pressed', currentArticle.favorite === 1 ? 'true' : 'false');
+    favBtn.setAttribute('aria-label', currentArticle.favorite ? 'Remove from favourites' : 'Add to favourites');
+    const arcBtn = document.getElementById('archiveBtn');
+    arcBtn.innerHTML = currentArticle.archived ? ICONS.unarchive : ICONS.archive;
+    arcBtn.setAttribute('aria-label', currentArticle.archived ? 'Move back to My list' : 'Archive');
+    arcBtn.title = arcBtn.getAttribute('aria-label');
+    favBtn.title = favBtn.getAttribute('aria-label');
 
     // Render tags
     const tagsContainer = document.getElementById('readerTags');
     if (currentArticle.tags) {
       tagsContainer.innerHTML = currentArticle.tags.split(',').map(tag =>
         `<span class="tag"><span>${escapeHtml(tag)}</span><button class="tag-edit" onclick="renameTag(${currentArticle.id},'${escapeJsAttr(tag)}')" title="Rename">✎</button><button class="tag-remove" onclick="removeTag(${currentArticle.id},'${escapeJsAttr(tag)}')" title="Remove">×</button></span>`
-      ).join('') + '<button class="add-tag-btn" onclick="openTagModal(' + currentArticle.id + ')">+ Add tag</button>';
+      ).join('') + '<button class="add-tag-btn" onclick="openTagModal(' + currentArticle.id + ')">+ Tag</button>';
     } else {
-      tagsContainer.innerHTML = '<button class="add-tag-btn" onclick="openTagModal(' + currentArticle.id + ')">+ Add tag</button>';
+      tagsContainer.innerHTML = '<button class="add-tag-btn" onclick="openTagModal(' + currentArticle.id + ')">+ Tag</button>';
     }
 
     document.getElementById('readerPanel').classList.remove('hidden');
@@ -496,8 +690,8 @@ const isMobileQuery = window.matchMedia('(max-width: 768px)');
 function toggleSidebar() {
   const sidebar = document.querySelector('.sidebar');
   const backdrop = document.getElementById('sidebarBackdrop');
-  sidebar.classList.toggle('sidebar-open');
-  backdrop.classList.toggle('visible');
+  const open = sidebar.classList.toggle('sidebar-open');
+  backdrop.classList.toggle('visible', open);
 }
 
 function closeSidebar() {
@@ -559,8 +753,22 @@ async function removeTag(articleId, tagName) {
 }
 
 async function renameTag(articleId, oldName) {
-  const newName = prompt(`Rename tag "${oldName}" to:`, oldName);
-  if (!newName || newName.trim() === oldName) return;
+  let newName = prompt(`Rename the tag “${oldName}” on this article to:`, oldName);
+  newName = KeeperTags.normalizeTag(newName || '');
+  if (!newName || newName === oldName) return;
+
+  // Same typo check as the tag field: reuse an existing spelling, and ask
+  // before creating a tag that is one slip away from an existing one.
+  const others = allTags.filter(t => t.name !== oldName);
+  const existing = KeeperTags.findExisting(newName, others);
+  if (existing) {
+    newName = existing.name;
+  } else {
+    const near = KeeperTags.closestTag(newName, others);
+    if (near && confirm(`“${newName}” would be a new tag. Use the existing tag “${near.name}” instead?`)) {
+      newName = near.name;
+    }
+  }
 
   try {
     await authFetch(`/api/articles/${articleId}/tags/${encodeURIComponent(oldName)}`, {
@@ -597,19 +805,33 @@ async function loadTags() {
   try {
     const response = await authFetch('/api/tags');
     allTags = await response.json();
-
-    const list = document.getElementById('tagsList');
-    list.innerHTML = allTags
-      .filter(tag => tag.count > 0)
-      .map(tag => `
-        <div class="tag-item ${currentTag === tag.name ? 'active' : ''}" onclick="filterByTag('${escapeJsAttr(tag.name)}')">
-          <span>${escapeHtml(tag.name)}</span>
-          <span>${tag.count}</span>
-        </div>
-      `).join('');
+    renderTagList();
+    Object.values(tagFields).forEach(f => f.refresh());
+    updateTidyButton();
   } catch (error) {
     console.error('Failed to load tags');
   }
+}
+
+function renderTagList() {
+  const list = document.getElementById('tagsList');
+  const q = document.getElementById('tagFilter').value;
+  const used = allTags.filter(tag => tag.count > 0);
+  // The filter uses the same matching as the tag field, so a misspelt
+  // search still finds the tag.
+  const shown = q.trim()
+    ? KeeperTags.suggestTags(q, used, { limit: used.length })
+    : used;
+  if (!shown.length) {
+    list.innerHTML = `<div class="tags-empty">${used.length ? 'No tag matches that.' : 'Tags you add appear here.'}</div>`;
+    return;
+  }
+  list.innerHTML = shown.map(tag => `
+      <div class="tag-item ${currentTag === tag.name ? 'active' : ''}" role="button" tabindex="0" onclick="filterByTag('${escapeJsAttr(tag.name)}')" onkeydown="if(event.key==='Enter')this.click()">
+        <span>${escapeHtml(tag.name)}</span>
+        <span>${tag.count}</span>
+      </div>
+    `).join('');
 }
 
 function filterByTag(tagName) {
@@ -619,23 +841,25 @@ function filterByTag(tagName) {
     currentTag = tagName;
   }
 
-  document.querySelectorAll('.nav-item').forEach(i => i.classList.remove('active'));
   closeSidebar();
   loadArticles();
-  loadTags();
+  renderTagList();
 }
 
 function openTagModal(articleId) {
   window.currentTagArticleId = articleId;
-  document.getElementById('tagInput').value = '';
+  tagFields.modal.clear();
   document.getElementById('tagModal').classList.remove('hidden');
+  tagFields.modal.focus();
 }
 
 async function addTags() {
-  const input = document.getElementById('tagInput');
-  const tags = input.value.split(',').map(t => t.trim()).filter(t => t);
+  const tags = tagFields.modal.getValues();
 
-  if (tags.length === 0) return;
+  if (tags.length === 0) {
+    tagFields.modal.focus();
+    return;
+  }
 
   try {
     for (const tag of tags) {
@@ -701,13 +925,129 @@ function updateCounts() {
   document.getElementById('archiveCount').textContent = archiveCount;
 }
 
-function showToast(message) {
+let toastTimer = null;
+function showToast(message, { saved = false } = {}) {
   const toast = document.getElementById('toast');
   toast.textContent = message;
+  // Re-trigger the highlighter sweep on every save, not just the first.
+  toast.classList.remove('toast-saved');
+  void toast.offsetWidth;
+  toast.classList.toggle('toast-saved', saved);
   toast.classList.remove('hidden');
-  setTimeout(() => {
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => {
     toast.classList.add('hidden');
-  }, 3000);
+  }, saved ? 2200 : 3500);
+}
+
+// --- Tidy tags: merge near-duplicate spellings across the library ---
+
+const TIDY_DISMISSED_KEY = 'keeper_tidy_dismissed';
+
+function tidyDismissed() {
+  try { return new Set(JSON.parse(localStorage.getItem(TIDY_DISMISSED_KEY) || '[]')); }
+  catch { return new Set(); }
+}
+
+function tidyPairKey(a, b) {
+  return [a, b].sort().join('\u0000');
+}
+
+function tidyCandidates() {
+  const dismissed = tidyDismissed();
+  return KeeperTags.findNearDuplicates(allTags)
+    .filter(p => !dismissed.has(tidyPairKey(p.from, p.to)));
+}
+
+function updateTidyButton() {
+  const btn = document.getElementById('tidyTagsBtn');
+  const n = tidyCandidates().length;
+  btn.hidden = n === 0;
+  btn.textContent = `Tidy (${n})`;
+  btn.setAttribute('aria-label', `Tidy tags: ${n} possible duplicate${n === 1 ? '' : 's'}`);
+}
+
+function openTidyTags() {
+  closeSidebar();
+  renderTidyList();
+  document.getElementById('tidyModal').classList.remove('hidden');
+}
+
+const TIDY_REASONS = {
+  case: 'Same word, different capitals',
+  separator: 'Same words, different spacing or hyphens',
+  spelling: 'One letter apart'
+};
+
+function renderTidyList() {
+  const list = document.getElementById('tidyList');
+  const pairs = tidyCandidates();
+  if (!pairs.length) {
+    list.innerHTML = '<div class="tidy-empty">No likely duplicates left.</div>';
+    return;
+  }
+  list.innerHTML = pairs.map((p, i) => `
+    <div class="tidy-row" data-index="${i}">
+      <div class="tidy-pair">
+        <span class="tidy-from">${escapeHtml(p.from)}</span> <span class="tidy-count">${p.fromCount}</span>
+        <span aria-hidden="true">→</span><span class="visually-hidden">into</span>
+        <span class="tag"><span>${escapeHtml(p.to)}</span></span> <span class="tidy-count">${p.toCount}</span>
+        <span class="tidy-why">${TIDY_REASONS[p.reason]}</span>
+      </div>
+      <div class="tidy-actions">
+        <button class="btn btn-primary btn-small" onclick="tidyMerge(${i})">Merge</button>
+        <button class="btn btn-secondary btn-small" onclick="tidySwap(${i})" title="Keep “${escapeHtml(p.from)}” instead">Swap</button>
+        <button class="btn btn-secondary btn-small" onclick="tidyDismiss(${i})">Not the same</button>
+      </div>
+    </div>`).join('');
+  window._tidyPairs = pairs;
+}
+
+async function tidyMerge(i) {
+  const p = window._tidyPairs && window._tidyPairs[i];
+  if (!p) return;
+  const n = p.fromCount;
+  if (!confirm(`Merge “${p.from}” into “${p.to}”?\n\n${n} article${n === 1 ? '' : 's'} will be retagged and “${p.from}” will be deleted. This cannot be undone.`)) return;
+  try {
+    const res = await authFetch('/api/tags/merge', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ from: p.from, to: p.to })
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.error || `server answered ${res.status}`);
+    }
+    if (currentTag === p.from) currentTag = p.to;
+    showToast(`Merged “${p.from}” into “${p.to}”`, { saved: true });
+    await loadTags();
+    renderTidyList();
+    loadArticles();
+  } catch (error) {
+    showToast('Merge failed: ' + error.message);
+  }
+}
+
+function tidySwap(i) {
+  const p = window._tidyPairs && window._tidyPairs[i];
+  if (!p) return;
+  window._tidyPairs[i] = { ...p, from: p.to, fromCount: p.toCount, to: p.from, toCount: p.fromCount };
+  const row = document.querySelector(`.tidy-row[data-index="${i}"] .tidy-pair`);
+  const q = window._tidyPairs[i];
+  row.innerHTML = `<span class="tidy-from">${escapeHtml(q.from)}</span> <span class="tidy-count">${q.fromCount}</span>
+    <span aria-hidden="true">→</span><span class="visually-hidden">into</span>
+    <span class="tag"><span>${escapeHtml(q.to)}</span></span> <span class="tidy-count">${q.toCount}</span>
+    <span class="tidy-why">${TIDY_REASONS[q.reason]}</span>`;
+}
+
+function tidyDismiss(i) {
+  const p = window._tidyPairs && window._tidyPairs[i];
+  if (!p) return;
+  const dismissed = tidyDismissed();
+  dismissed.add(tidyPairKey(p.from, p.to));
+  localStorage.setItem(TIDY_DISMISSED_KEY, JSON.stringify([...dismissed]));
+  renderTidyList();
+  updateTidyButton();
 }
 
 function escapeHtml(text) {
@@ -932,7 +1272,7 @@ function cancelInsights() {
     window._insightJobs[currentArticle.id].active = false;
     delete window._insightJobs[currentArticle.id];
   }
-  document.getElementById('insightsContent').innerHTML = '<button class="btn btn-primary btn-small" onclick="generateArticleInsights()">Generate Insights</button>';
+  document.getElementById('insightsContent').innerHTML = '<button class="btn btn-primary btn-small" onclick="generateArticleInsights()">Generate insights</button>';
 }
 
 // --- Batch Insight Generation ---
@@ -1128,10 +1468,10 @@ async function loadInsights(articleId) {
     if (data && data.summary) {
       renderInsights(data);
     } else {
-      container.innerHTML = '<button class="btn btn-primary btn-small" onclick="generateArticleInsights()">Generate Insights</button>';
+      container.innerHTML = '<button class="btn btn-primary btn-small" onclick="generateArticleInsights()">Generate insights</button>';
     }
   } catch {
-    container.innerHTML = '<button class="btn btn-primary btn-small" onclick="generateArticleInsights()">Generate Insights</button>';
+    container.innerHTML = '<button class="btn btn-primary btn-small" onclick="generateArticleInsights()">Generate insights</button>';
   }
 }
 

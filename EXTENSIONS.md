@@ -27,6 +27,18 @@ extension needs to be signed through
 [addons.mozilla.org](https://addons.mozilla.org), or you can use Firefox
 Developer Edition with `xpinstall.signatures.required` set to `false`.
 
+**Firefox for Android.** The manifest declares Android support
+(`browser_specific_settings.gecko_android`), so the same extension runs there:
+on a page, open the Firefox menu → **Extensions** → **Keeper** to get the save
+popup. Release Firefox on Android only installs **signed** add-ons. Signing for
+your own use is free: create an addons.mozilla.org account, then run
+`npx web-ext sign --channel=unlisted` in `extensions/firefox/` with your AMO API
+credentials. That gives you an `.xpi` that is never listed publicly. How you
+then install that file on the phone depends on your Firefox version (recent
+versions offer **Install extension from file** in the hidden debug menu, opened
+by tapping the Firefox logo in *Settings → About Firefox* several times). Check
+Mozilla's current instructions rather than relying on this paragraph.
+
 ### Chrome, Edge, Brave
 
 1. Go to `chrome://extensions/`
@@ -59,22 +71,43 @@ content.
 Because Keeper runs on Workers, your phone reaches it at the same URL as your
 laptop — no local network configuration, no port forwarding, no tunnel.
 
-### Install as an app
+On a phone the library has a bottom bar (List, Favourites, **Save**, Archive,
+Tags & more). **Save** opens a sheet with a one-tap **Paste** button and the tag
+field.
 
-Open your Keeper URL on the phone and use **Add to Home Screen** (Share menu on
-iOS, browser menu on Android). Keeper includes a PWA manifest, so it launches
-full-screen with its own icon and no browser chrome.
+### The save page: save first, tag after
 
-### Share to Keeper (Android)
+`/mobile.html` saves a link **the moment it arrives**, from a share, the
+bookmarklet or the clipboard. You then add tags to the saved article while
+the server is still fetching the page. **Undo save** removes it again if the
+share was a mistake. If the link is already in your library, the tags go onto
+the existing entry. Links that arrive before you have logged in are kept and
+saved once you have.
 
-Keeper registers as a share target. Share a link from any app and pick Keeper
-to save it.
+### Firefox on Android: the shortest routes
 
-### Quick save page
+Firefox for Android does **not** support Web Share Targets, so Keeper cannot
+appear in Firefox's own share menu as a web page. Three routes, fastest first:
 
-`/mobile.html` is a lightweight standalone save page with quick-tag buttons —
-useful as its own home-screen shortcut if you mostly save rather than read on
-your phone.
+1. **Install Keeper with Chrome, share from Firefox.** Open your Keeper URL in
+   Chrome, log in, and choose **Install app** (not just *Add to Home screen*).
+   Chrome turns it into a real Android app, which appears in the system share
+   sheet. Firefox uses that same sheet, so in Firefox: long-press a link (or
+   menu → **Share**) → **Keeper** → tap tags → **Done**. You must log in once
+   *inside the installed app*, since it keeps its own storage. If Chrome only
+   offers *Add to Home screen*, the app was not installed as an Android app and
+   will not appear in the share sheet.
+2. **Copy, tap, paste.** In Firefox, open `/mobile.html` and use menu → **Add
+   to Home screen**. Then saving is: long-press link → **Copy link**, tap the
+   home-screen icon, tap **Paste link and save**. Firefox asks you to confirm the
+   first clipboard read with a small *Paste* bubble. That is the browser's
+   permission check.
+3. **The Firefox extension**, signed as described above: menu → Extensions →
+   Keeper.
+
+The share sheet places the link inconsistently (`url`, `text`, or
+"Title https://…"). `public/share.js` pulls the first http(s) URL out of
+whichever field has one.
 
 ---
 
@@ -85,7 +118,9 @@ and iOS). Visit `/bookmarklet.html` on your deployment for the generated link
 and drag it to your bookmarks bar. Click it on any page to save that page.
 
 On mobile, save it as a bookmark and then invoke it by typing its name in the
-address bar.
+address bar (this works in Chrome for Android; Firefox for Android does not
+reliably run `javascript:` bookmarks, so use one of the routes above there).
+The bookmarklet opens the save page, which saves immediately.
 
 ---
 
@@ -93,7 +128,7 @@ address bar.
 
 | | Extension | Bookmarklet | Mobile PWA |
 |---|---|---|---|
-| Add tags while saving | Yes | No | Yes |
+| Add tags while saving | Yes | Yes (on the save page) | Yes |
 | Setup effort | Medium | Low | Low |
 | Desktop Safari / iOS | No | Yes | Yes |
 | Best for | Everyday desktop saving | Occasional saving, odd browsers | Phone |

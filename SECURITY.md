@@ -282,6 +282,10 @@ versions the app already pinned:
 | `purify.min.js` | `dompurify@3.2.4` | 22 KB |
 | `pdf.min.mjs` | `pdfjs-dist@4.4.168` | 327 KB |
 | `pdf.worker.min.mjs` | `pdfjs-dist@4.4.168` | 1.4 MB |
+| `fonts/literata-*.woff2` | `@fontsource-variable/literata@5.3.1` (`files/`, latin + latin-ext, normal + italic, `wght` axis) | 192 KB total |
+
+The Literata files are OFL-1.1; the licence travels with them as
+`fonts/LICENSE-Literata-OFL.txt`. Self-hosting keeps `font-src` at `'self'`.
 
 This is strictly better than SRI: SRI would have detected a compromised or
 missing CDN and then failed the load anyway, and DOMPurify failing to load is

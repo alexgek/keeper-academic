@@ -15,8 +15,11 @@ Pocket-replacement app for saving/reading web articles and academic papers. Runs
 ### Frontend (vanilla JS, no build step)
 - `public/app.js` - Main UI logic, auth, article management
 - `public/ollama.js` - Ollama client (browser-side, talks to localhost)
-- `public/styles.css` - Dark/light theme via CSS variables, responsive breakpoints at 768px and 480px
-- `public/mobile.html` - Standalone mobile save page with embedded CSS/JS
+- `public/styles.css` - "Marginalia" design: tokens as CSS variables (light + `prefers-color-scheme: dark`), responsive breakpoints at 768px and 480px. The highlighter (`--hl`) is the one loud element — tags, the active view, the "Saved" toast; keep everything else quiet
+- `public/tagtools.js` - `KeeperTags`: tag suggestion, typo detection (`closestTag`), near-duplicate clustering (`findNearDuplicates`) and the chip tag field (`attach`). Plain script that sets a global, so Node tests can import it
+- `public/share.js` - `KeeperShare.extractUrl()`: first http(s) URL from share-sheet or clipboard text
+- `public/mobile.html` - Save page: saves on arrival, tags afterwards, Undo. Page-specific CSS/JS inline; reuses `styles.css`, `tagtools.js`, `share.js`
+- Fonts: Literata vendored in `public/vendor/fonts/` (OFL); UI text uses the system sans
 - No framework, no bundler. All files served as-is.
 - **DOMPurify** and **pdf.js** are vendored in `public/vendor/` (unmodified npm dist builds), not CDN-loaded — so `script-src` is `'self' 'unsafe-inline'` with no third-party hosts. See `SECURITY.md` for how to refresh a version
 
@@ -103,9 +106,12 @@ npm test    # node --test test/*.test.mjs — no dependencies, no build
 ```
 
 Covers the SSRF guard, FTS5 sync ordering, list/search projections, the
-server-side HTML escapers, and the auth middleware (fail-closed behaviour,
-`Bearer` parsing, per-IP throttle — driven through the real Hono app). Frontend
-escapers are not covered (they need a DOM). See `SECURITY.md`.
+server-side HTML escapers, the auth middleware (fail-closed behaviour,
+`Bearer` parsing, per-IP throttle — driven through the real Hono app), tag
+storage and `POST /api/tags/merge`, and the pure logic in `tagtools.js` and
+`share.js`. The DOM parts (tag field widget, frontend escapers) are not covered.
+See `SECURITY.md`. Run `npm ci` first in a fresh clone — the auth and tag tests
+import Hono.
 
 ### D1 Schema Changes
 Add a numbered file to `migrations/` and apply with
@@ -123,6 +129,7 @@ All API routes under `/api/*` require auth (`503` if `KEEPER_TOKEN` is unset). R
 - `POST /api/articles/:id/tags` - add a tag; name goes in the JSON body (`{ tag }`), **not** the path
 - `PATCH/DELETE /api/articles/:id/tags/:tag` - rename/remove a tag; name in the path
 - `GET /api/tags` - list all tags
+- `POST /api/tags/merge` - `{ from, to }`: fold one tag into another across all articles (a rename if `to` doesn't exist). One D1 batch
 - `GET/PUT /api/articles/:id/insights` - AI insights
 - `POST /api/articles/:id/fetch-fulltext` - multi-strategy academic full-text retrieval (Unpaywall, DOI, Semantic Scholar, Zotero)
 - `POST /api/articles/:id/upload-pdf` - accept client-extracted PDF text
@@ -160,12 +167,13 @@ and friends. The two files have no shared source — **change both or neither.**
 
 ### Mobile Responsive
 - **Breakpoints**: 768px (tablet) and 480px (phone) in `public/styles.css`
-- **Sidebar**: Hidden on mobile, slides in as overlay via hamburger menu button with backdrop
-- **Reader**: Full-screen overlay on mobile (fixed position, fills viewport)
+- **Bottom bar** (≤768px): List / Favourites / Save / Archive / Tags & more. Save opens the save sheet (`#saveSheet`, one-tap clipboard paste); "Tags & more" opens the sidebar as a drawer from the right. The sidebar's add form and view list are hidden on phones
+- **Reader**: Full-screen overlay on mobile; its action bar moves to the bottom (CSS `order`) for thumb reach
+- **Modals** become bottom sheets on phones. Only `.modal.sheet` and Tidy close on a scrim tap — Range Vibe and Zotero don't, so a stray tap can't discard work
 - **Grid**: Single column on phones, 200px min on tablets
 - **Touch targets**: 44px minimum on buttons, nav items, tags
 - **Safe areas**: `env(safe-area-inset-*)` for notched devices
-- **PWA**: `manifest.json` with share target, `theme-color` meta tag for Android status bar
+- **PWA**: `manifest.json` with share target, a "Save a link" shortcut, and icons (`icon-192.png`, `icon-512.png`, `icon-maskable-512.png`, rendered from `icon.svg`/`icon-maskable.svg`). Without real PNG icons no browser installs the app, so the share target silently never appears
 
 ### Gotchas
 1. **No jsdom on Workers** - Use `linkedom` for DOM parsing
@@ -190,3 +198,6 @@ and friends. The two files have no shared source — **change both or neither.**
 20. **Extensions ship with no server URL** - `DEFAULT_SERVER` is `''` in all extension scripts; the URL and token are entered in the extension's options page and stored in extension storage. Both Chrome and Firefox send `Authorization: Bearer`.
 21. **The bookmarklet carries no token** - `public/bookmarklet.html` builds a snippet that opens `/mobile.html?url=…` on the Keeper origin, where the save page reads the token from localStorage itself. It survives token changes and needs re-dragging only if the Worker URL changes. It cannot POST to `/api/articles` directly: that is a cross-origin preflighted request from whatever site you are reading, which the CORS allowlist rejects by design.
 22. **`think: false` is required** - Reasoning-capable models (gemma4, qwen3, deepseek-r1) emit a thinking trace that `ollama.js` does not render as output (the stream loop reads `chunk.response`). Without `think: false` the UI shows nothing while the model burns tokens and grows the KV cache — indistinguishable from a hang. `generate()` also passes `onThinking` so a model that ignores the flag surfaces as progress rather than silence, and `num_predict` defaults to 1024 rather than unlimited for the same reason.
+23. **Tags are case-sensitive in D1, so the code compensates** - `tags.name` is `UNIQUE` without `NOCASE`. `tagDb.create()` reuses an existing case variant (exact match first), and the tag field always commits the stored spelling. Typo checks are client-side only (`tagtools.js`); the server never rejects an unusual tag
+24. **Firefox for Android has no Web Share Target** - Keeper can't appear in Firefox's share menu as a web page. The routes are: install the PWA via Chrome (its WebAPK shows in the system share sheet, which Firefox uses), the clipboard paste on `/mobile.html`, or the Firefox extension (manifest declares `gecko_android`; needs AMO signing). See EXTENSIONS.md
+25. **The save page must not close before the save lands** - closing the page mid-request can cancel the Worker. `applyTags()` in `mobile.html` always awaits the save promise first

@@ -1,26 +1,31 @@
 {
   "manifest_version": 2,
   "name": "Keeper",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Save articles to your personal Keeper library",
-
   "icons": {
     "48": "icon.png",
     "96": "icon@2x.png"
   },
-
   "permissions": [
     "activeTab",
     "storage"
   ],
-
   "browser_action": {
     "default_icon": "icon.png",
     "default_title": "Save to Keeper",
     "default_popup": "popup.html"
   },
-
   "options_ui": {
     "page": "options.html"
+  },
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "keeper-save@keeper.invalid",
+      "strict_min_version": "109.0"
+    },
+    "gecko_android": {
+      "strict_min_version": "120.0"
+    }
   }
 }

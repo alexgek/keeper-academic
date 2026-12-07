@@ -341,6 +341,14 @@ app.delete('/api/articles/:id', async (c) => {
 
 // --- Tag routes ---
 
+// Collapse whitespace and cap length. Matches normalizeTag() in
+// public/tagtools.js; returns '' for anything that is not a usable name.
+const MAX_TAG_LENGTH = 64;
+function cleanTagName(value) {
+  if (typeof value !== 'string') return '';
+  return value.replace(/\s+/g, ' ').trim().slice(0, MAX_TAG_LENGTH);
+}
+
 app.get('/api/tags', async (c) => {
   try {
     const { tagDb } = getDb(c);
@@ -351,10 +359,36 @@ app.get('/api/tags', async (c) => {
   }
 });
 
+// Merge one tag into another across the whole library (or rename it, if the
+// target does not exist). Used by "Tidy tags" to fold misspellings and case
+// variants into the spelling you keep.
+app.post('/api/tags/merge', async (c) => {
+  try {
+    const { tagDb } = getDb(c);
+    const body = await c.req.json();
+    const from = typeof body.from === 'string' ? body.from : '';
+    const to = cleanTagName(body.to);
+    if (!from || !to) {
+      return json({ error: 'Both "from" and "to" tag names are required' }, 400);
+    }
+    if (from === to) {
+      return json({ error: 'Tag names are identical' }, 400);
+    }
+    const result = await tagDb.merge(from, to);
+    if (!result) {
+      return json({ error: 'Tag not found' }, 404);
+    }
+    return json(result);
+  } catch (error) {
+    return errorResponse(error);
+  }
+});
+
 app.post('/api/articles/:id/tags', async (c) => {
   try {
     const { tagDb } = getDb(c);
-    const { tag } = await c.req.json();
+    const body = await c.req.json();
+    const tag = cleanTagName(body.tag);
     if (!tag) {
       return json({ error: 'Tag name required' }, 400);
     }
@@ -373,12 +407,12 @@ app.patch('/api/articles/:id/tags/:tag', async (c) => {
     const { tagDb } = getDb(c);
     const articleId = parseInt(c.req.param('id'));
     const oldTag = decodeURIComponent(c.req.param('tag'));
-    const { newName } = await c.req.json();
-    if (!newName || !newName.trim()) {
+    const newName = cleanTagName((await c.req.json()).newName);
+    if (!newName) {
       return json({ error: 'New tag name required' }, 400);
     }
     await tagDb.removeFromArticle(articleId, oldTag);
-    await tagDb.addToArticle(articleId, newName.trim());
+    await tagDb.addToArticle(articleId, newName);
     const tags = await tagDb.getForArticle(articleId);
     return json(tags);
   } catch (error) {

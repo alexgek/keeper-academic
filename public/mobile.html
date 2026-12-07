@@ -1,346 +1,332 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en-GB">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="theme-color" content="#f6f7f9" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#16191f" media="(prefers-color-scheme: dark)">
   <meta name="apple-mobile-web-app-capable" content="yes">
-  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-  <meta name="apple-mobile-web-app-title" content="Keeper">
-  <title>Keeper - Save Article</title>
+  <meta name="apple-mobile-web-app-title" content="Save to Keeper">
+  <title>Save to Keeper</title>
+  <link rel="icon" href="/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="/icon-192.png">
+  <link rel="stylesheet" href="styles.css">
   <style>
-    * {
-      margin: 0;
-      padding: 0;
-      box-sizing: border-box;
-    }
-
-    body {
-      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-      background: #f5f5f5;
-      padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
-    }
-
-    .container {
-      max-width: 600px;
+    /* Page-specific layout; tokens, buttons and the tag field come from styles.css. */
+    body { background: var(--paper); }
+    .save-page {
+      max-width: 520px;
+      min-height: 100dvh;
       margin: 0 auto;
-      padding: 20px;
-    }
-
-    .header {
-      text-align: center;
-      margin-bottom: 30px;
-      padding-top: 20px;
-    }
-
-    .header h1 {
-      font-size: 32px;
-      color: #e8453c;
-      margin-bottom: 10px;
-    }
-
-    .header p {
-      color: #666;
-      font-size: 14px;
-    }
-
-    .card {
-      background: white;
-      border-radius: 12px;
-      padding: 20px;
-      margin-bottom: 20px;
-      box-shadow: 0 2px 8px rgba(0,0,0,0.1);
-    }
-
-    .form-group {
-      margin-bottom: 20px;
-    }
-
-    label {
-      display: block;
-      font-weight: 600;
-      margin-bottom: 8px;
-      color: #333;
-      font-size: 14px;
-    }
-
-    input[type="url"],
-    input[type="text"],
-    textarea {
-      width: 100%;
-      padding: 14px;
-      border: 2px solid #e0e0e0;
-      border-radius: 8px;
-      font-size: 16px;
-      font-family: inherit;
-      transition: border-color 0.2s;
-    }
-
-    input[type="url"]:focus,
-    input[type="text"]:focus,
-    textarea:focus {
-      outline: none;
-      border-color: #e8453c;
-    }
-
-    textarea {
-      resize: vertical;
-      min-height: 80px;
-    }
-
-    .btn {
-      width: 100%;
-      padding: 16px;
-      border: none;
-      border-radius: 8px;
-      font-size: 16px;
-      font-weight: 600;
-      cursor: pointer;
-      transition: all 0.2s;
-    }
-
-    .btn-primary {
-      background: #e8453c;
-      color: white;
-    }
-
-    .btn-primary:active {
-      background: #d63d35;
-      transform: scale(0.98);
-    }
-
-    .btn-secondary {
-      background: #f0f0f0;
-      color: #333;
-      margin-top: 10px;
-    }
-
-    .btn-secondary:active {
-      background: #e0e0e0;
-      transform: scale(0.98);
-    }
-
-    .status {
-      padding: 14px;
-      border-radius: 8px;
-      margin-bottom: 20px;
-      font-size: 14px;
-      display: none;
-    }
-
-    .status.success {
-      background: #d4edda;
-      color: #155724;
-      border: 1px solid #c3e6cb;
-    }
-
-    .status.error {
-      background: #f8d7da;
-      color: #721c24;
-      border: 1px solid #f5c6cb;
-    }
-
-    .quick-tags {
+      padding: calc(20px + env(safe-area-inset-top)) 20px calc(24px + env(safe-area-inset-bottom));
       display: flex;
-      flex-wrap: wrap;
-      gap: 8px;
-      margin-top: 10px;
+      flex-direction: column;
+      gap: 20px;
     }
+    .save-head { display: flex; align-items: baseline; justify-content: space-between; }
+    .save-head a { font-size: var(--fs-sm); color: var(--ink-soft); text-underline-offset: 3px; }
 
-    .quick-tag {
-      padding: 6px 12px;
-      background: #f0f0f0;
-      border: 1px solid #ddd;
+    .big-paste {
+      display: flex;
+      flex-direction: column;
+      align-items: flex-start;
+      gap: 4px;
+      width: 100%;
+      padding: 22px 20px;
+      border: none;
       border-radius: 16px;
-      font-size: 13px;
+      background: var(--ink);
+      color: var(--on-ink);
+      text-align: left;
       cursor: pointer;
-      transition: all 0.2s;
     }
+    .big-paste strong { font-family: var(--serif); font-size: var(--fs-xl); font-weight: 650; }
+    .big-paste span { font-size: var(--fs-sm); opacity: 0.8; }
 
-    .quick-tag.active {
-      background: #e8453c;
-      color: white;
-      border-color: #e8453c;
-    }
+    .or { font-size: var(--fs-sm); color: var(--ink-soft); }
+    .manual { display: flex; gap: 8px; }
+    .manual input { flex: 1; min-width: 0; }
 
-    .footer {
-      text-align: center;
-      margin-top: 30px;
-      padding: 20px;
-      color: #999;
-      font-size: 13px;
+    .saved-card {
+      padding: 18px;
+      background: var(--surface);
+      border: 1px solid var(--rule);
+      border-radius: 14px;
     }
+    .saved-state { font-size: var(--fs-sm); font-weight: 600; color: var(--ink-soft); margin-bottom: 6px; }
+    .saved-state.is-saved {
+      display: inline-block;
+      padding: 1px 6px;
+      margin-left: -6px;
+      color: var(--hl-text);
+      background-image: linear-gradient(var(--hl), var(--hl));
+      background-repeat: no-repeat;
+      background-size: 100% 100%;
+      border-radius: 0.55em 0.2em 0.6em 0.25em / 0.3em 0.55em 0.3em 0.6em;
+      animation: hl-sweep 0.45s ease-out both;
+    }
+    .saved-state.is-error { color: var(--danger); }
+    .saved-title { font-family: var(--serif); font-size: var(--fs-lg); font-weight: 600; line-height: 1.3; overflow-wrap: anywhere; }
+    .saved-url { margin-top: 4px; font-size: var(--fs-xs); color: var(--ink-faint); overflow-wrap: anywhere; }
 
-    .footer a {
-      color: #e8453c;
-      text-decoration: none;
-    }
+    .tags-block .field-label { margin-top: 0; }
+    .applied { margin-top: 10px; font-size: var(--fs-sm); color: var(--ok); }
 
-    .install-prompt {
-      background: #fff3cd;
-      border: 1px solid #ffeaa7;
-      padding: 14px;
-      border-radius: 8px;
-      margin-bottom: 20px;
-      font-size: 13px;
-      color: #856404;
-    }
+    .actions { display: flex; flex-direction: column; gap: 10px; margin-top: auto; }
+    .actions .btn { width: 100%; min-height: 50px; font-size: var(--fs-md); }
+    .actions-row { display: flex; gap: 10px; }
+    .actions-row .btn { flex: 1; }
 
-    .install-prompt strong {
-      display: block;
-      margin-bottom: 5px;
-    }
+    .tip { font-size: var(--fs-xs); color: var(--ink-faint); line-height: 1.5; }
   </style>
 </head>
 <body>
-  <div class="container">
-    <div class="header">
-      <h1>📚 Keeper</h1>
-      <p>Save articles to your personal library</p>
-    </div>
+  <main class="save-page">
+    <header class="save-head">
+      <h1 class="wordmark">Keeper</h1>
+      <a href="/">Open library</a>
+    </header>
 
-    <div id="installPrompt" class="install-prompt" style="display: none;">
-      <strong>Add to Home Screen</strong>
-      Tap the share button and select "Add to Home Screen" for quick access!
-    </div>
-
-    <div id="status" class="status"></div>
-
-    <div class="card">
-      <form id="saveForm">
-        <div class="form-group">
-          <label for="url">Article URL</label>
-          <input type="url" id="url" placeholder="https://example.com/article" required autofocus>
-        </div>
-
-        <div class="form-group">
-          <label for="tags">Tags (comma-separated)</label>
-          <input type="text" id="tags" placeholder="e.g., research, to-read, media">
-
-          <div class="quick-tags">
-            <span class="quick-tag" data-tag="research">research</span>
-            <span class="quick-tag" data-tag="to-read">to-read</span>
-            <span class="quick-tag" data-tag="media">media</span>
-            <span class="quick-tag" data-tag="academic">academic</span>
-            <span class="quick-tag" data-tag="popular">popular</span>
-          </div>
-        </div>
-
-        <button type="submit" class="btn btn-primary">Save Article</button>
-        <button type="button" id="openLibrary" class="btn btn-secondary">Open Library</button>
+    <!-- Step 1: no link yet -->
+    <section id="pickStep" hidden>
+      <button class="big-paste" id="pasteSaveBtn" type="button">
+        <strong>Paste link and save</strong>
+        <span>Copy a link in Firefox first, then tap here.</span>
+      </button>
+      <p class="or" style="margin:18px 0 8px;">Or type it:</p>
+      <form class="manual" id="manualForm">
+        <input type="url" id="manualUrl" placeholder="https://…" inputmode="url" autocomplete="off" aria-label="Link" />
+        <button class="btn btn-primary" type="submit">Save</button>
       </form>
-    </div>
+      <p class="tip" style="margin-top:18px;">Add this page to your home screen (Firefox menu → Add to Home screen) and saving a link becomes: copy, tap the icon, tap the button above.</p>
+    </section>
 
-    <div class="footer">
-      <p>Powered by <a href="/">Keeper</a></p>
-      <p>Mobile-optimized save interface</p>
-    </div>
-  </div>
+    <!-- Step 2: saved (or saving); add tags -->
+    <section id="tagStep" hidden>
+      <div class="saved-card">
+        <div class="saved-state" id="savedState" role="status" aria-live="polite">Saving…</div>
+        <div class="saved-title" id="savedTitle"></div>
+        <div class="saved-url" id="savedUrl"></div>
+      </div>
 
+      <div class="tags-block" style="margin-top:20px;">
+        <label class="field-label" for="tags">Tags</label>
+        <input type="text" id="tags" placeholder="Type to find or add a tag" />
+        <div class="quick-chips" id="quickTags" aria-label="Frequent tags"></div>
+        <div class="applied" id="applied" hidden></div>
+      </div>
+    </section>
+
+    <div class="actions" id="actions" hidden>
+      <button class="btn btn-primary" id="doneBtn" type="button">Done</button>
+      <div class="actions-row">
+        <button class="btn btn-secondary" id="anotherBtn" type="button">Save another</button>
+        <button class="btn btn-secondary" id="undoBtn" type="button" hidden>Undo save</button>
+        <button class="btn btn-secondary" id="retryBtn" type="button" hidden>Try again</button>
+      </div>
+    </div>
+  </main>
+
+  <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+
+  <script src="tagtools.js"></script>
+  <script src="share.js"></script>
   <script>
-    // --- Auth ---
-    function getToken() { return localStorage.getItem('keeper_token') || ''; }
+    // Save first, tag after. A link that arrives (share sheet, bookmarklet,
+    // clipboard) is saved straight away, so nothing is lost if you switch
+    // back to your browser; tags are added to the saved article afterwards.
+    const $ = (id) => document.getElementById(id);
+    const token = () => localStorage.getItem('keeper_token') || '';
 
-    // Check if URL parameter is provided (from share sheet)
-    const urlParams = new URLSearchParams(window.location.search);
-    const sharedUrl = urlParams.get('url') || urlParams.get('text');
-    if (sharedUrl) {
-      document.getElementById('url').value = sharedUrl;
+    let allTags = [];
+    let saved = null;          // { id, created } once the save has landed
+    let savePromise = null;    // in-flight save, so tags can wait for it
+    let currentUrl = '';
+    let appliedTags = new Set();
+
+    function api(path, options = {}) {
+      options.headers = Object.assign({ 'Authorization': `Bearer ${token()}` }, options.headers || {});
+      return fetch(path, options).then(res => {
+        if (res.status === 401) {
+          // Keep the link, log in, come back here (app.js picks this up).
+          if (currentUrl) localStorage.setItem('keeper_pending_url', currentUrl);
+          window.location.href = '/';
+          throw new Error('Not logged in');
+        }
+        return res;
+      });
     }
 
-    // If no token stored, redirect to main page to log in
-    if (!getToken()) {
+    let toastTimer;
+    function toast(msg) {
+      const t = $('toast');
+      t.textContent = msg;
+      t.classList.remove('hidden');
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => t.classList.add('hidden'), 3500);
+    }
+
+    // --- Arrival -----------------------------------------------------------
+
+    const params = new URLSearchParams(location.search);
+    const incoming = KeeperShare.extractUrl(params.get('url'), params.get('text'), params.get('title'));
+    const sharedTitle = (params.get('title') || '').trim();
+    // Drop the query so a reload or a back-navigation does not save again.
+    if (location.search) history.replaceState(null, '', location.pathname);
+
+    if (!token()) {
+      if (incoming) localStorage.setItem('keeper_pending_url', incoming);
       window.location.href = '/';
     }
 
-    // Show install prompt on iOS
-    const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent);
-    const isStandalone = window.navigator.standalone;
-    if (isIOS && !isStandalone) {
-      document.getElementById('installPrompt').style.display = 'block';
-    }
-
-    // Quick tag selection
-    document.querySelectorAll('.quick-tag').forEach(tag => {
-      tag.addEventListener('click', () => {
-        tag.classList.toggle('active');
-        updateTagsInput();
-      });
+    const tagField = KeeperTags.attach($('tags'), {
+      getTags: () => allTags,
+      quickContainer: $('quickTags'),
+      quickLimit: 10,
+      onSubmit: () => $('doneBtn').click()
     });
 
-    function updateTagsInput() {
-      const activeTags = Array.from(document.querySelectorAll('.quick-tag.active'))
-        .map(tag => tag.dataset.tag);
-      const currentTags = document.getElementById('tags').value
-        .split(',')
-        .map(t => t.trim())
-        .filter(t => t);
+    api('/api/tags').then(r => r.json()).then(tags => {
+      allTags = Array.isArray(tags) ? tags : [];
+      tagField.refresh();
+    }).catch(() => {});
 
-      const allTags = [...new Set([...activeTags, ...currentTags])];
-      document.getElementById('tags').value = allTags.join(', ');
+    if (incoming) startSave(incoming, sharedTitle);
+    else showPick();
+
+    function showPick() {
+      saved = null;
+      savePromise = null;
+      currentUrl = '';
+      appliedTags = new Set();
+      $('pickStep').hidden = false;
+      $('tagStep').hidden = true;
+      $('actions').hidden = true;
+      $('manualUrl').value = '';
     }
 
-    // Show status message
-    function showStatus(message, type) {
-      const status = document.getElementById('status');
-      status.textContent = message;
-      status.className = `status ${type}`;
-      status.style.display = 'block';
+    // --- Saving ------------------------------------------------------------
 
-      setTimeout(() => {
-        status.style.display = 'none';
-      }, 5000);
+    function startSave(url, title) {
+      currentUrl = url;
+      saved = null;
+      appliedTags = new Set();
+      tagField.clear();
+      $('applied').hidden = true;
+      $('pickStep').hidden = true;
+      $('tagStep').hidden = false;
+      $('actions').hidden = false;
+      $('undoBtn').hidden = true;
+      $('retryBtn').hidden = true;
+      $('doneBtn').disabled = false;
+
+      const state = $('savedState');
+      state.className = 'saved-state';
+      state.textContent = 'Saving…';
+      $('savedTitle').textContent = title || new URL(url).hostname.replace(/^www\./, '');
+      $('savedUrl').textContent = url;
+
+      savePromise = (async () => {
+        const res = await api('/api/articles', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ url, tags: [] })
+        });
+        const body = await res.json().catch(() => ({}));
+        if (res.status === 409) return { id: body.id, created: false };
+        if (!res.ok) throw new Error(body.error || `The server answered ${res.status}.`);
+        return { id: body.id, created: true, title: body.title };
+      })();
+
+      savePromise.then(result => {
+        saved = result;
+        state.className = 'saved-state is-saved';
+        state.textContent = result.created ? 'Saved' : 'Already in your library';
+        if (result.title) $('savedTitle').textContent = result.title;
+        $('undoBtn').hidden = !result.created;
+      }).catch(err => {
+        if (err.message === 'Not logged in') return;
+        state.className = 'saved-state is-error';
+        state.textContent = 'Not saved. ' + err.message;
+        $('retryBtn').hidden = false;
+        $('doneBtn').disabled = true;
+      });
     }
 
-    // Save article
-    document.getElementById('saveForm').addEventListener('submit', async (e) => {
-      e.preventDefault();
+    // Always waits for the save itself: closing the page mid-request can
+    // cancel the Worker before the article is stored.
+    async function applyTags() {
+      let result;
+      try { result = await savePromise; } catch { return false; }
+      if (!result || !result.id) return false;
+      const wanted = tagField.getValues().filter(t => !appliedTags.has(t));
+      if (!wanted.length) return true;
+      for (const tag of wanted) {
+        const res = await api(`/api/articles/${result.id}/tags`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ tag })
+        });
+        if (!res.ok) { toast(`Could not add “${tag}”.`); return false; }
+        appliedTags.add(tag);
+      }
+      const box = $('applied');
+      box.textContent = `Tagged: ${[...appliedTags].join(', ')}`;
+      box.hidden = false;
+      return true;
+    }
 
-      const url = document.getElementById('url').value.trim();
-      const tagsInput = document.getElementById('tags').value.trim();
-      const tags = tagsInput ? tagsInput.split(',').map(t => t.trim()).filter(t => t) : [];
+    // --- Buttons -----------------------------------------------------------
 
-      if (!url) {
-        showStatus('Please enter a URL', 'error');
+    $('pasteSaveBtn').addEventListener('click', async () => {
+      let text = '';
+      try {
+        text = await navigator.clipboard.readText();
+      } catch {
+        toast('This browser did not allow reading the clipboard. Paste into the field below instead.');
+        $('manualUrl').focus();
         return;
       }
-
-      try {
-        showStatus('Saving article...', 'success');
-
-        const response = await fetch('/api/articles', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'Authorization': `Bearer ${getToken()}`
-          },
-          body: JSON.stringify({ url, tags })
-        });
-
-        if (response.status === 409) {
-          showStatus('Article already exists in your library', 'error');
-          return;
-        }
-
-        if (!response.ok) {
-          const error = await response.json();
-          throw new Error(error.error || 'Failed to save');
-        }
-
-        showStatus('✓ Article saved successfully!', 'success');
-        document.getElementById('url').value = '';
-        document.getElementById('tags').value = '';
-        document.querySelectorAll('.quick-tag').forEach(tag => {
-          tag.classList.remove('active');
-        });
-
-      } catch (error) {
-        showStatus(`Error: ${error.message}`, 'error');
+      const url = KeeperShare.extractUrl(text);
+      if (!url) {
+        toast('The clipboard has no link in it. Copy the link first.');
+        return;
       }
+      startSave(url, '');
     });
 
-    // Open library
-    document.getElementById('openLibrary').addEventListener('click', () => {
-      window.location.href = '/';
+    $('manualForm').addEventListener('submit', (e) => {
+      e.preventDefault();
+      const url = KeeperShare.extractUrl($('manualUrl').value);
+      if (!url) { toast('That does not look like a link.'); $('manualUrl').focus(); return; }
+      startSave(url, '');
+    });
+
+    $('doneBtn').addEventListener('click', async () => {
+      const btn = $('doneBtn');
+      btn.disabled = true;
+      btn.textContent = !saved ? 'Still saving…' : tagField.getValues().length ? 'Adding tags…' : 'Finishing…';
+      const ok = await applyTags();
+      btn.textContent = 'Done';
+      btn.disabled = false;
+      if (!ok) return;
+      // Pages opened by the share sheet can close themselves; a tab the user
+      // opened cannot, so fall back to the empty save page.
+      window.close();
+      setTimeout(() => { toast('Done. You can switch back to your browser.'); showPick(); }, 250);
+    });
+
+    $('anotherBtn').addEventListener('click', async () => {
+      if (await applyTags()) showPick();
+    });
+
+    $('retryBtn').addEventListener('click', () => startSave(currentUrl, ''));
+
+    $('undoBtn').addEventListener('click', async () => {
+      if (!saved || !saved.created) return;
+      const res = await api(`/api/articles/${saved.id}`, { method: 'DELETE' });
+      if (res.ok) { toast('Removed from your library.'); showPick(); }
+      else toast('Could not remove it. Delete it from the library instead.');
     });
   </script>
 </body>

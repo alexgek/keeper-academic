@@ -43,8 +43,12 @@ searchable place.
   sees it, and there are no API keys or usage costs.
 
 **Everywhere**
-- Responsive UI with a dedicated mobile save page
-- PWA with Android share-target support
+- Phone layout with a bottom bar, a save sheet with one-tap paste, and a
+  save page that saves first and lets you tag afterwards
+- Tag suggestions as you type, a "did you mean" check for near-misspellings,
+  and **Tidy tags** to merge existing duplicates (case, hyphens, typos)
+- PWA with Android share-target support (see [EXTENSIONS.md](EXTENSIONS.md)
+  for Firefox on Android, which does not support share targets itself)
 - Chrome and Firefox extensions, plus a bookmarklet
 - Dark and light themes
 
