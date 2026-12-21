@@ -97,6 +97,7 @@
         <div class="sidebar-footer-row">
           <button id="rangeVibeBtn" class="btn btn-secondary btn-small">Range Vibe</button>
           <button id="batchInsightsBtn" class="btn btn-secondary btn-small">Summarise list</button>
+          <button id="profileBtn" class="btn btn-secondary btn-small">Research profile</button>
         </div>
         <div class="sidebar-footer-row">
           <button id="importBtn" class="btn btn-secondary btn-small">Import</button>
@@ -292,6 +293,20 @@
         <button id="ollamaTestBtn" class="btn btn-secondary">Test connection</button>
         <button id="ollamaCancelBtn" class="btn btn-secondary">Cancel</button>
         <button id="ollamaSaveBtn" class="btn btn-primary">Save</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="profileModal" class="modal hidden" role="dialog" aria-labelledby="profileTitle">
+    <div class="modal-content modal-wide">
+      <h2 id="profileTitle">Research profile</h2>
+      <p>What you study and how you think about it. The AI reads this alongside each article and adds a <strong>Research angle</strong> to its insights: puzzles, concepts, possible field sites and questions. Leave it empty to turn that off. A few hundred words works best: the profile shares the model's context with the article.</p>
+      <label class="visually-hidden" for="profileInput">Research profile</label>
+      <textarea id="profileInput" class="note-input profile-input" rows="16" placeholder="Who I am · What I study · Concepts and frameworks I use · Methods and field sites · What I'm looking for in my reading"></textarea>
+      <div class="profile-meta"><span id="profileCount"></span></div>
+      <div class="modal-actions">
+        <button type="button" id="profileCancelBtn" class="btn btn-secondary">Cancel</button>
+        <button type="button" id="profileSaveBtn" class="btn btn-primary">Save</button>
       </div>
     </div>
   </div>

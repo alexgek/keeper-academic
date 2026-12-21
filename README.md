@@ -41,6 +41,10 @@ searchable place.
   saying where the article supports or challenges your view (the summary itself
   stays about the article), and Range Vibe reflects your notes as well as your
   reading
+- **Research profile and Research angle**: describe your own research once
+  (what you study, your concepts, methods, sites) and each article's insights
+  add puzzles, concepts it bears on, possible field sites and research
+  questions, turning everyday reading into research leads
 - A separate academic prompt for papers — methodology, key findings,
   limitations, relevance
 - Batch processing with progress and cancellation

@@ -912,6 +912,18 @@ textarea {
 }
 .insight-take p { font-style: italic; }
 
+/* Research angle: what the article could mean for your research. */
+.insight-angle {
+  padding-top: 10px;
+  border-top: 1px solid var(--rule);
+}
+.angle-part + .angle-part { margin-top: 8px; }
+.angle-label { font-size: var(--fs-xs); color: var(--ink-faint); margin-bottom: 2px; }
+
+.profile-input { min-height: 18em; font-size: var(--fs-sm); }
+.profile-meta { margin-top: 6px; font-size: var(--fs-xs); color: var(--ink-faint); text-align: right; }
+.profile-meta .over { color: var(--danger); }
+
 /* --- AI insights --- */
 
 .insights-section {

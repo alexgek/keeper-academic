@@ -330,6 +330,15 @@ function initEventListeners() {
 
   // Check Ollama status on load
   updateOllamaStatus();
+
+  // Research profile
+  document.getElementById('profileBtn').addEventListener('click', openProfile);
+  document.getElementById('profileCancelBtn').addEventListener('click', () => {
+    document.getElementById('profileModal').classList.add('hidden');
+  });
+  document.getElementById('profileSaveBtn').addEventListener('click', saveProfile);
+  document.getElementById('profileInput').addEventListener('input', updateProfileCount);
+  loadProfile();
 }
 
 async function addArticle() {
@@ -1407,6 +1416,7 @@ async function _runInsightJob(articleId, article, tagNames) {
       methodology: insights.methodology || null,
       limitations: insights.limitations ? JSON.stringify(insights.limitations) : null,
       take_response: article.note ? takeResponseText(insights) : null,
+      research_angle: researchAngleJson(insights),
       model_used: model,
       updated_at: Date.now()
     };
@@ -1526,6 +1536,7 @@ async function startBatchInsights() {
           methodology: insights.methodology || null,
           limitations: insights.limitations ? JSON.stringify(insights.limitations) : null,
           take_response: fullArticle.note ? takeResponseText(insights) : null,
+          research_angle: researchAngleJson(insights),
           model_used: model
         })
       });
@@ -1573,6 +1584,95 @@ function insightsAreStale(data) {
   return data.updated_at < currentArticle.note_updated_at;
 }
 
+// --- Research profile and research angle ---
+//
+// The profile is free text in the settings table. When it is set, insight
+// prompts include it and ask for a research_angle object; see ollama.js.
+
+let researchProfile = '';
+const RESEARCH_ANGLE_PARTS = [
+  ['puzzles', 'Puzzles'],
+  ['concepts', 'Concepts'],
+  ['field_sites', 'Possible field sites'],
+  ['questions', 'Research questions']
+];
+
+async function loadProfile() {
+  try {
+    const res = await authFetch('/api/profile');
+    if (!res.ok) return;
+    researchProfile = (await res.json()).profile || '';
+  } catch { /* the profile is optional */ }
+  Ollama.setResearchProfile(researchProfile);
+}
+
+function updateProfileCount() {
+  const n = document.getElementById('profileInput').value.trim().length;
+  const words = document.getElementById('profileInput').value.trim().split(/\s+/).filter(Boolean).length;
+  const el = document.getElementById('profileCount');
+  el.textContent = n ? `${words} words · ${n} / 4000 characters` : 'Empty: insights will not include a research angle';
+  el.classList.toggle('over', n > 4000); el.style.color = n > 4000 ? 'var(--danger)' : '';
+}
+
+function openProfile() {
+  closeSidebar();
+  document.getElementById('profileInput').value = researchProfile;
+  updateProfileCount();
+  document.getElementById('profileModal').classList.remove('hidden');
+  document.getElementById('profileInput').focus();
+}
+
+async function saveProfile() {
+  const btn = document.getElementById('profileSaveBtn');
+  btn.disabled = true;
+  try {
+    const res = await authFetch('/api/profile', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ profile: document.getElementById('profileInput').value })
+    });
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(body.error || `server answered ${res.status}`);
+    researchProfile = body.profile || '';
+    Ollama.setResearchProfile(researchProfile);
+    document.getElementById('profileModal').classList.add('hidden');
+    showToast(researchProfile ? 'Research profile saved. New insights will include a research angle.' : 'Research profile cleared', { saved: !!researchProfile });
+  } catch (error) {
+    showToast('Not saved: ' + error.message);
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+// Normalise the model's research_angle into { part: [strings] }, or null when
+// there is no profile or nothing useful came back.
+function researchAngleJson(insights) {
+  if (!researchProfile) return null;
+  const raw = insights.research_angle;
+  if (!raw || typeof raw !== 'object') return null;
+  const out = {};
+  for (const [key] of RESEARCH_ANGLE_PARTS) {
+    const value = raw[key];
+    const list = (Array.isArray(value) ? value : value ? [value] : [])
+      .map(v => typeof v === 'string' ? v : (v && typeof v === 'object') ? Object.values(v).join(' — ') : String(v))
+      .map(s => s.trim())
+      .filter(Boolean);
+    if (list.length) out[key] = list;
+  }
+  return Object.keys(out).length ? JSON.stringify(out) : null;
+}
+
+function researchAngleHtml(stored) {
+  if (!stored) return '';
+  let angle;
+  try { angle = JSON.parse(stored); } catch { return ''; }
+  const parts = RESEARCH_ANGLE_PARTS
+    .filter(([key]) => Array.isArray(angle[key]) && angle[key].length)
+    .map(([key, label]) => `<div class="angle-part"><div class="angle-label">${label}</div><ul>${angle[key].map(item => `<li>${escapeHtml(item)}</li>`).join('')}</ul></div>`)
+    .join('');
+  return parts ? `<div class="insight-angle"><div class="insight-label">Research angle</div>${parts}</div>` : '';
+}
+
 function markInsightsStale() {
   if (window._lastInsights && window._lastInsights.articleId === currentArticle.id) {
     renderInsights(window._lastInsights.data);
@@ -1595,6 +1695,8 @@ function renderInsights(data) {
   if (data.take_response) {
     html += `<div class="insight-take"><div class="insight-label">On your take</div><p>${escapeHtml(data.take_response)}</p></div>`;
   }
+
+  html += researchAngleHtml(data.research_angle);
 
   try {
     const points = JSON.parse(data.key_points || '[]');

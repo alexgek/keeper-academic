@@ -74,6 +74,49 @@ function htmlToText(html) {
   return doc.body.textContent || '';
 }
 
+// Room left for the article itself once the rest of the prompt and the
+// answer are accounted for. Ollama drops the START of an over-long prompt —
+// the instructions — so the article has to give way, not the other way round.
+function textBudget(otherPromptChars) {
+  const { numCtx } = getSettings();
+  const stored = parseInt(localStorage.getItem('keeper_ollama_num_predict'), 10);
+  const numPredict = Number.isFinite(stored) && stored > 0 ? stored : OLLAMA_DEFAULTS.numPredict;
+  const ctx = numCtx || OLLAMA_DEFAULTS.numCtx;
+  const budget = ctx - numPredict - Math.ceil(otherPromptChars / 4) - 200;
+  return Math.max(1000, Math.min(6000, budget));
+}
+
+// --- Research profile ---
+//
+// Free text the user writes about their own research (stored server-side,
+// loaded by app.js). When set, insight prompts ask for a research_angle: what
+// the item could mean for that research. Empty means no research angle.
+let promptProfile = '';
+const PROFILE_PROMPT_LIMIT = 4000;
+
+function setResearchProfile(text) {
+  promptProfile = String(text || '').trim().slice(0, PROFILE_PROMPT_LIMIT);
+}
+
+function anglePrompt(kind) {
+  if (!promptProfile) return { field: '', rule: '', block: '' };
+  return {
+    field: `, "research_angle": {"puzzles": ["..."], "concepts": ["..."], "field_sites": ["..."], "questions": ["..."]}`,
+    rule: `
+- research_angle: what this ${kind} could mean for MY RESEARCH (profile below). Be specific to this ${kind}; no generic advice. Every list may be empty if the ${kind} offers nothing real — an empty list is better than a forced one:
+  - puzzles: 1-3 things in the ${kind} that are surprising, contradictory or unexplained from the perspective of my frameworks — anomalies worth explaining, not confirmations
+  - concepts: 1-4 concepts (from my own work or my fields) the ${kind} bears on. Name the concept, then say in a few words whether the ${kind} illustrates, extends or challenges it
+  - field_sites: 1-3 concrete sites, actors, communities, organisations, events or controversies in or implied by the ${kind} that could be studied with my methods. Say who or where, and what one would observe or ask
+  - questions: 1-2 research questions this ${kind} raises, phrased as I might pose them`,
+    block: `
+
+MY RESEARCH PROFILE (who I am and what I study — use only for research_angle):
+"""
+${promptProfile}
+"""`
+  };
+}
+
 // Prepare article text, truncating if needed
 function prepareText(content, maxTokens = 6000) {
   let text = htmlToText(content);
@@ -184,27 +227,28 @@ ${note.slice(0, NOTE_PROMPT_LIMIT)}
 
 // Generate article insights (summary + key points + suggested tags)
 async function generateInsights(article, existingTags, callbacks = {}) {
-  const text = prepareText(article.content);
   const tagList = existingTags.length > 0
     ? `\nExisting tags in the library: ${existingTags.join(', ')}`
     : '';
   const take = takePrompt(article, 'article');
+  const angle = anglePrompt('article');
 
-  const prompt = `Analyze this article and provide a JSON response with exactly this format:
-{"summary": "3-5 sentence summary of the article", "key_points": ["point 1", "point 2", "point 3"], "suggested_tags": ["tag1", "tag2", "tag3"]${take.field}}
+  const head = `Analyze this article and provide a JSON response with exactly this format:
+{"summary": "3-5 sentence summary of the article", "key_points": ["point 1", "point 2", "point 3"], "suggested_tags": ["tag1", "tag2", "tag3"]${take.field}${angle.field}}
 
 Rules:
 - summary: 3-5 concise sentences covering the main argument and conclusions
 - key_points: 3-7 key takeaways, each one sentence
-- suggested_tags: 3-5 lowercase tags. Prefer from existing tags when relevant.${tagList}${take.rule}
+- suggested_tags: 3-5 lowercase tags. Prefer from existing tags when relevant.${tagList}${take.rule}${angle.rule}
 
-Respond with ONLY valid JSON, no other text.${take.block}
+Respond with ONLY valid JSON, no other text.${angle.block}${take.block}
 
 Title: ${article.title}
 Author: ${article.author || 'Unknown'}
 Source: ${article.site_name || ''}
 
-${text}`;
+`;
+  const prompt = head + prepareText(article.content, textBudget(head.length));
 
   const raw = await generate(prompt, callbacks);
   return parseJsonResponse(raw);
@@ -218,9 +262,10 @@ async function generateAcademicInsights(article, existingTags, callbacks = {}) {
     ? `\nExisting tags in the library: ${existingTags.join(', ')}`
     : '';
   const take = takePrompt(article, 'paper');
+  const angle = anglePrompt('paper');
 
   const prompt = `Analyze this academic paper and provide a JSON response with exactly this format:
-{"summary": "3-5 sentence summary", "methodology": "1-2 sentences on research method", "key_findings": ["finding 1", "finding 2"], "limitations": ["limitation 1"], "relevance": "1-2 sentences on broader significance", "suggested_tags": ["tag1", "tag2"]${take.field}}
+{"summary": "3-5 sentence summary", "methodology": "1-2 sentences on research method", "key_findings": ["finding 1", "finding 2"], "limitations": ["limitation 1"], "relevance": "1-2 sentences on broader significance", "suggested_tags": ["tag1", "tag2"]${take.field}${angle.field}}
 
 Rules:
 - summary: 3-5 sentences on the research question, approach, and conclusions
@@ -228,9 +273,9 @@ Rules:
 - key_findings: 3-5 main results or contributions
 - limitations: 1-3 noted limitations or gaps (write ["Not discussed"] if none apparent)
 - relevance: 1-2 sentences on why this paper matters or how it connects to broader themes
-- suggested_tags: 3-5 lowercase tags. Prefer from existing tags when relevant.${tagList}${take.rule}
+- suggested_tags: 3-5 lowercase tags. Prefer from existing tags when relevant.${tagList}${take.rule}${angle.rule}
 
-Respond with ONLY valid JSON, no other text.${take.block}
+Respond with ONLY valid JSON, no other text.${angle.block}${take.block}
 
 Title: ${article.title}
 Authors: ${article.author || 'Unknown'}
@@ -289,6 +334,9 @@ async function generateResearchThemes(articles, rangeLabel, callbacks = {}) {
   const notesRule = articles.some(a => a.note)
     ? '\n- Lines marked "My take" are my own notes; use them when naming themes and connections, and reflect my positions where relevant'
     : '';
+  const profileBlock = promptProfile
+    ? `\n- gaps and connections: judge them against my research profile below, so they point toward research I could do\n\nMY RESEARCH PROFILE:\n"""\n${promptProfile.slice(0, 1500)}\n"""`
+    : '';
 
   const prompt = `I have ${articles.length} saved articles/papers ${rangeLabel}. Analyze them and respond in JSON:
 {"themes": [{"name": "theme name", "description": "1 sentence", "items": ["title1", "title2"]}, ...], "gaps": ["gap1"], "connections": ["connection1"]}
@@ -296,7 +344,7 @@ async function generateResearchThemes(articles, rangeLabel, callbacks = {}) {
 Rules:
 - themes: 2-5 topic clusters, each with a name, 1-sentence description, and list of item titles that belong
 - gaps: 1-3 topics that seem underrepresented given the apparent research interests
-- connections: 2-3 non-obvious connections between items across different themes${notesRule}
+- connections: 2-3 non-obvious connections between items across different themes${notesRule}${profileBlock}
 
 Articles:
 ${articleSummaries}
@@ -332,5 +380,6 @@ window.Ollama = {
   generateAcademicInsights,
   generateRangeVibe,
   generateResearchThemes,
+  setResearchProfile,
   DEFAULTS: OLLAMA_DEFAULTS
 };

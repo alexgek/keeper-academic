@@ -318,21 +318,22 @@ export function createInsightsDb(db) {
       if (existing) {
         await db.prepare(
           `UPDATE article_insights SET summary = ?, key_points = ?, suggested_tags = ?, model_used = ?,
-           methodology = ?, limitations = ?, take_response = ?, updated_at = ? WHERE article_id = ?`
+           methodology = ?, limitations = ?, take_response = ?, research_angle = ?, updated_at = ?
+           WHERE article_id = ?`
         ).bind(
           data.summary || null, data.key_points || null, data.suggested_tags || null,
           data.model_used || null, data.methodology || null, data.limitations || null,
-          data.take_response || null, now, articleId
+          data.take_response || null, data.research_angle || null, now, articleId
         ).run();
       } else {
         await db.prepare(
           `INSERT INTO article_insights (article_id, summary, key_points, suggested_tags, model_used,
-           methodology, limitations, take_response, created_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+           methodology, limitations, take_response, research_angle, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
         ).bind(
           articleId, data.summary || null, data.key_points || null, data.suggested_tags || null,
           data.model_used || null, data.methodology || null, data.limitations || null,
-          data.take_response || null, now, now
+          data.take_response || null, data.research_angle || null, now, now
         ).run();
       }
       return await this.get(articleId);
@@ -434,6 +435,11 @@ export function createTagDb(db) {
     }
   };
 }
+
+// Your research profile: free text describing what you study, handed to the
+// model so insights can say what an article could mean for your research.
+export const PROFILE_KEY = 'research_profile';
+export const PROFILE_MAX_LENGTH = 4000;
 
 export function createSettingsDb(db) {
   return {

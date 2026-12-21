@@ -3,7 +3,7 @@
 
 import { Hono } from 'hono';
 import { cors } from 'hono/cors';
-import { createArticleDb, createTagDb, createInsightsDb, createSettingsDb, NOTE_MAX_LENGTH } from './database.js';
+import { createArticleDb, createTagDb, createInsightsDb, createSettingsDb, NOTE_MAX_LENGTH, PROFILE_KEY, PROFILE_MAX_LENGTH } from './database.js';
 import { fetchArticle } from './fetcher.js';
 import { createZoteroClient, mapZoteroItem } from './zotero.js';
 import { isPublicHttpUrl, safeFetch } from './urlguard.js';
@@ -752,6 +752,45 @@ app.post('/api/articles/:id/upload-pdf', async (c) => {
 // --- Zotero routes ---
 
 // Get Zotero settings (returns configured status, not the key itself)
+// --- Research profile ---
+// Free text, stored in the settings table. An empty string clears it.
+
+app.get('/api/profile', async (c) => {
+  try {
+    const { settingsDb } = getDb(c);
+    const profile = await settingsDb.get(PROFILE_KEY);
+    const updatedAt = await settingsDb.get(`${PROFILE_KEY}_updated_at`);
+    return json({ profile: profile || '', updated_at: updatedAt ? Number(updatedAt) : null });
+  } catch (error) {
+    return errorResponse(error);
+  }
+});
+
+app.put('/api/profile', async (c) => {
+  try {
+    const { settingsDb } = getDb(c);
+    const body = await c.req.json().catch(() => ({}));
+    if (typeof body.profile !== 'string') {
+      return json({ error: 'profile must be a string' }, 400);
+    }
+    const profile = body.profile.replace(/\r\n/g, '\n').trim();
+    if (profile.length > PROFILE_MAX_LENGTH) {
+      return json({ error: `Profile is too long (max ${PROFILE_MAX_LENGTH} characters)` }, 400);
+    }
+    if (profile) {
+      const now = Date.now();
+      await settingsDb.set(PROFILE_KEY, profile);
+      await settingsDb.set(`${PROFILE_KEY}_updated_at`, String(now));
+      return json({ profile, updated_at: now });
+    }
+    await settingsDb.delete(PROFILE_KEY);
+    await settingsDb.delete(`${PROFILE_KEY}_updated_at`);
+    return json({ profile: '', updated_at: null });
+  } catch (error) {
+    return errorResponse(error);
+  }
+});
+
 app.get('/api/zotero/settings', async (c) => {
   try {
     const { settingsDb } = getDb(c);
