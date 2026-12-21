@@ -4,8 +4,11 @@
 // Run: node --test test/
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync, readdirSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { createArticleDb, DONE_STATUSES } from '../src/database.js';
+import { migrate } from './migrate.mjs';
+
+const MIGRATIONS = new URL('../migrations/', import.meta.url);
 
 let DatabaseSync;
 try {
@@ -14,8 +17,6 @@ try {
   DatabaseSync = null;
 }
 const skip = DatabaseSync ? false : 'node:sqlite is not available in this Node version';
-
-const MIGRATIONS = new URL('../migrations/', import.meta.url);
 
 function d1(sqlite) {
   return {
@@ -34,17 +35,6 @@ function d1(sqlite) {
     },
     batch: async (stmts) => Promise.all(stmts.map(s => s.run()))
   };
-}
-
-// node:sqlite is built without FTS5, and nothing here searches, so the
-// articles_fts virtual table is left out.
-function migrate(sqlite, upTo) {
-  for (const file of readdirSync(MIGRATIONS).filter(f => f.endsWith('.sql')).sort()) {
-    if (upTo && file > upTo) break;
-    const sql = readFileSync(new URL(file, MIGRATIONS), 'utf8')
-      .replace(/CREATE VIRTUAL TABLE[^;]*USING fts5\([^;]*\);/gi, '');
-    sqlite.exec(sql);
-  }
 }
 
 function insert(sqlite, url, { archived = 0, status = 'unread', favorite = 0 } = {}) {
@@ -96,7 +86,7 @@ test('list({done}) splits the library by reading status; counts() agree', { skip
   assert.deepEqual(urls(await db.list({ done: true })), ['read', 'reviewed']);
   assert.equal((await db.list({})).length, 6);
 
-  assert.deepEqual(await db.counts(), { myList: 4, done: 2, favorites: 2 });
+  assert.deepEqual(await db.counts(), { myList: 4, done: 2, favorites: 2, notes: 0 });
 });
 
 test('DONE_STATUSES matches the client copy in public/app.js', () => {

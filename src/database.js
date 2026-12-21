@@ -12,8 +12,20 @@ const LIST_COLUMNS = [
   'a.word_count', 'a.reading_time', 'a.favorite',
   'a.created_at', 'a.updated_at', 'a.source', 'a.zotero_key', 'a.doi',
   'a.item_type', 'a.publication', 'a.abstract', 'a.reading_status',
-  'a.reading_status_updated_at'
+  'a.reading_status_updated_at', 'a.note', 'a.note_updated_at'
 ].join(', ');
+
+// Notes are a few sentences of your own; cap them so a pasted article body
+// can't end up stored (and sent to the model) as a "note".
+export const NOTE_MAX_LENGTH = 10000;
+
+// Normalise a note from the client: trimmed text, or null for "no note".
+export function cleanNote(note) {
+  if (note === undefined || note === null) return null;
+  const text = String(note).replace(/\r\n/g, '\n').trim();
+  if (!text) return null;
+  return text.slice(0, NOTE_MAX_LENGTH);
+}
 
 // An article is "done" — out of My list, in the Done view — when its reading
 // status says so. This replaced a separate `archived` flag (migration 0004),
@@ -40,13 +52,13 @@ async function removeFts(db, id) {
 
 async function insertFts(db, id) {
   const row = await db.prepare(
-    'SELECT title, content, excerpt, author, site_name FROM articles WHERE id = ?'
+    'SELECT title, content, excerpt, author, site_name, note FROM articles WHERE id = ?'
   ).bind(id).first();
   if (!row) return;
   await db.prepare(
-    `INSERT INTO articles_fts(rowid, title, content, excerpt, author, site_name)
-     VALUES (?, ?, ?, ?, ?, ?)`
-  ).bind(id, row.title, row.content, row.excerpt, row.author, row.site_name).run();
+    `INSERT INTO articles_fts(rowid, title, content, excerpt, author, site_name, note)
+     VALUES (?, ?, ?, ?, ?, ?, ?)`
+  ).bind(id, row.title, row.content, row.excerpt, row.author, row.site_name, row.note ?? null).run();
 }
 
 // Turn free-text input into a valid FTS5 MATCH expression.
@@ -67,11 +79,12 @@ export function createArticleDb(db) {
   return {
     async create(article) {
       const now = Date.now();
+      const note = cleanNote(article.note);
       const result = await db.prepare(
         `INSERT INTO articles (url, title, content, excerpt, author, site_name, word_count, reading_time,
          source, zotero_key, doi, authors, item_type, publication, abstract, reading_status,
-         created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+         note, note_updated_at, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       ).bind(
         article.url,
         article.title,
@@ -89,6 +102,8 @@ export function createArticleDb(db) {
         article.publication || null,
         article.abstract || null,
         article.readingStatus || 'unread',
+        note,
+        note ? now : null,
         now,
         now
       ).run();
@@ -164,11 +179,18 @@ export function createArticleDb(db) {
         params.push(filters.readingStatus);
       }
 
+      if (filters.hasNote) {
+        conditions.push('a.note IS NOT NULL');
+      }
+
       if (conditions.length > 0) {
         query += ' WHERE ' + conditions.join(' AND ');
       }
 
-      query += ' GROUP BY a.id ORDER BY a.created_at DESC';
+      // The Notes view lists what you wrote about most recently first.
+      query += filters.hasNote
+        ? ' GROUP BY a.id ORDER BY a.note_updated_at DESC, a.created_at DESC'
+        : ' GROUP BY a.id ORDER BY a.created_at DESC';
 
       if (filters.limit) {
         query += ' LIMIT ?';
@@ -238,18 +260,32 @@ export function createArticleDb(db) {
       await insertFts(db, id);
     },
 
+    // Set or clear your take on an article. The note is indexed for search,
+    // so this keeps the remove -> write -> insert FTS ordering.
+    async updateNote(id, note) {
+      const text = cleanNote(note);
+      const now = Date.now();
+      await removeFts(db, id);
+      await db.prepare(
+        'UPDATE articles SET note = ?, note_updated_at = ?, updated_at = ? WHERE id = ?'
+      ).bind(text, text ? now : null, now, id).run();
+      await insertFts(db, id);
+      return text;
+    },
+
     // Sidebar counts for the whole library. Computed here rather than from
     // whichever list the client last loaded, which only ever held one view.
     async counts() {
       const row = await db.prepare(
         `SELECT COUNT(*) AS total,
                 COALESCE(SUM(CASE WHEN ${DONE_SQL} THEN 1 ELSE 0 END), 0) AS done,
-                COALESCE(SUM(a.favorite), 0) AS favorites
+                COALESCE(SUM(a.favorite), 0) AS favorites,
+                COALESCE(SUM(CASE WHEN a.note IS NOT NULL THEN 1 ELSE 0 END), 0) AS notes
          FROM articles a`
       ).first();
       const total = row?.total || 0;
       const done = row?.done || 0;
-      return { myList: total - done, done, favorites: row?.favorites || 0 };
+      return { myList: total - done, done, favorites: row?.favorites || 0, notes: row?.notes || 0 };
     },
 
     async updateReadingStatus(id, status) {
@@ -282,21 +318,21 @@ export function createInsightsDb(db) {
       if (existing) {
         await db.prepare(
           `UPDATE article_insights SET summary = ?, key_points = ?, suggested_tags = ?, model_used = ?,
-           methodology = ?, limitations = ?, updated_at = ? WHERE article_id = ?`
+           methodology = ?, limitations = ?, take_response = ?, updated_at = ? WHERE article_id = ?`
         ).bind(
           data.summary || null, data.key_points || null, data.suggested_tags || null,
           data.model_used || null, data.methodology || null, data.limitations || null,
-          now, articleId
+          data.take_response || null, now, articleId
         ).run();
       } else {
         await db.prepare(
           `INSERT INTO article_insights (article_id, summary, key_points, suggested_tags, model_used,
-           methodology, limitations, created_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+           methodology, limitations, take_response, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
         ).bind(
           articleId, data.summary || null, data.key_points || null, data.suggested_tags || null,
           data.model_used || null, data.methodology || null, data.limitations || null,
-          now, now
+          data.take_response || null, now, now
         ).run();
       }
       return await this.get(articleId);
@@ -305,7 +341,7 @@ export function createInsightsDb(db) {
     async getArticlesInRange(startTs, endTs) {
       const result = await db.prepare(
         `SELECT a.id, a.title, a.excerpt, a.site_name, a.reading_time, a.created_at,
-                a.source, a.author, a.item_type,
+                a.source, a.author, a.item_type, a.note,
                 ai.summary as insight_summary,
                 GROUP_CONCAT(t.name) as tags
          FROM articles a

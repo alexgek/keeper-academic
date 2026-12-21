@@ -19,6 +19,9 @@ searchable place.
 - Full-text search across titles, content, authors and sources (SQLite FTS5)
 - Tags, favourites, and reading status (unread / reading / read / reviewed);
   finished articles move from My list to Done
+- **Notes ("Your take")**: write a few sentences of your own on any saved
+  link — when saving, on the phone save page, or later in the reader. Notes
+  show on the card, are searchable, and collect in the **Notes** view
 - Graceful fallback when a site blocks extraction: the URL, title and source
   are still saved, so nothing is lost
 - Import your existing Pocket export — CSV or HTML, with tags carried over and
@@ -34,6 +37,10 @@ searchable place.
 
 **AI (local, private, free)**
 - Per-article summaries, key points and suggested tags
+- Your take is part of the prompt: insights add an **On your take** section
+  saying where the article supports or challenges your view (the summary itself
+  stays about the article), and Range Vibe reflects your notes as well as your
+  reading
 - A separate academic prompt for papers — methodology, key findings,
   limitations, relevance
 - Batch processing with progress and cancellation

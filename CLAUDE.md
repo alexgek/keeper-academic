@@ -38,6 +38,7 @@ Pocket-replacement app for saving/reading web articles and academic papers. Runs
 - Background generation: insight jobs continue even when user navigates away from article; results save to server and toast notification shown
 - **Two insight modes**: web articles get standard summary/key_points/tags; Zotero items get academic prompt (methodology, key_findings, limitations, relevance). Selection is automatic based on `article.source`
 - **Batch insights**: Sequential queue processes multiple articles one-at-a-time with progress bar and cancel support. Uses AbortController to cleanly abort in-flight Ollama requests.
+- **Notes ("Your take") in prompts**: `articles.note` is the reader's own take (one per article). `generateInsights`/`generateAcademicInsights` add it via `takePrompt()` in `ollama.js` and ask for a separate `take_response` field (stored in `article_insights.take_response`), so the summary stays an account of the article and never blends in the user's opinion. Range Vibe and research themes add a `My take:` line per article (300 chars). The reader shows a "regenerate" hint when `note_updated_at` is newer than the insights' `updated_at`
 - **Range Vibe enrichment**: When articles have existing AI summaries in `article_insights`, Range Vibe includes those summaries (truncated to 200 chars) in the prompt for richer pattern analysis
 - **num_predict**: Configurable max output tokens in AI Settings modal. Stored in `localStorage`. Lower values = faster generation on constrained hardware. Defaults to `OLLAMA_DEFAULTS.numPredict` (1024) when unset; `0` means unlimited.
 - **CORS requirement**: Ollama must be started with `OLLAMA_ORIGINS="*"` to accept requests from the Workers domain
@@ -119,12 +120,13 @@ Add a numbered file to `migrations/` and apply with
 ```bash
 npx wrangler d1 execute keeper-db --command "SQL_HERE" --remote
 ```
-Tables: `articles`, `tags`, `article_tags`, `articles_fts` (FTS5), `article_insights`, `settings`
+Tables: `articles` (incl. `note`, `note_updated_at`), `tags`, `article_tags`, `articles_fts` (FTS5: title, content, excerpt, author, site_name, note), `article_insights`, `settings`
 
 ### API Pattern
 All API routes under `/api/*` require auth (`503` if `KEEPER_TOKEN` is unset). Routes follow REST conventions:
-- `GET/POST /api/articles` - list/create (POST accepts `source: 'vibe'` for Range Vibe entries). GET filters: `done=true|false` (My list vs Done), `favorite=true`, `tag`, `source`, `readingStatus`
-- `GET /api/articles/counts` - sidebar counts for the whole library: `{ myList, done, favorites }`
+- `GET/POST /api/articles` - list/create (POST accepts `source: 'vibe'` for Range Vibe entries, and an optional `note`). GET filters: `done=true|false` (My list vs Done), `favorite=true`, `tag`, `source`, `readingStatus`, `hasNote=true` (Notes view, newest note first)
+- `GET /api/articles/counts` - sidebar counts for the whole library: `{ myList, done, favorites, notes }`
+- `PUT /api/articles/:id/note` - `{ note }` sets your take; `""` or `null` clears it. Max 10,000 chars (`NOTE_MAX_LENGTH`)
 - `GET /api/articles/search?q=` - FTS5 full-text search
 - `GET/PATCH/DELETE /api/articles/:id` - read/update/delete
 - `POST /api/articles/:id/tags` - add a tag; name goes in the JSON body (`{ tag }`), **not** the path
@@ -203,3 +205,4 @@ and friends. The two files have no shared source — **change both or neither.**
 24. **Firefox for Android has no Web Share Target** - Keeper can't appear in Firefox's share menu as a web page. The routes are: install the PWA via Chrome (its WebAPK shows in the system share sheet, which Firefox uses), the clipboard paste on `/mobile.html`, or the Firefox extension (manifest declares `gecko_android`; needs AMO signing). See EXTENSIONS.md
 25. **The save page must not close before the save lands** - closing the page mid-request can cancel the Worker. `applyTags()` in `mobile.html` always awaits the save promise first
 26. **There is no Archive: "Done" is a reading status** - My list shows `unread`/`reading` (and `NULL`); Done shows `read`/`reviewed` (`DONE_STATUSES` in `src/database.js`, mirrored in `public/app.js` — a test keeps the two equal). The tick button sets `read`; "Move back to My list" sets `unread`. The Pocket-era `archived` column is still in the table but nothing reads or writes it: migration 0004 turned every archived-but-unfinished article into `read`, so the flag and the status could no longer disagree. Existing installs must apply it after pulling (`npx wrangler d1 migrations apply keeper-db --remote`) or archived articles reappear in My list. Don't reintroduce a second "done" flag. Sidebar counts come from `GET /api/articles/counts`, not from the loaded list (which only ever holds one view, so counting it showed 0 for the others)
+27. **Notes live in the FTS index** - migration 0005 recreated `articles_fts` with a `note` column and rebuilt it. Write notes only through `articleDb.updateNote()` (same remove → write → insert ordering as Gotcha 2). Existing installs must apply 0005 after pulling. A link saved again with a note appends it below the existing note rather than replacing it (`appendNote()` in `app.js`, `applyNote()` in `mobile.html`). On phones, Notes is the one view in the "Tags & more" drawer, since the bottom bar has no free slot

@@ -115,6 +115,10 @@
         <div class="quick-chips" id="quickTags" aria-label="Frequent tags"></div>
         <div class="applied" id="applied" hidden></div>
       </div>
+      <div class="tags-block" style="margin-top:20px;">
+        <label class="field-label" for="note">Your take <span class="field-optional">optional</span></label>
+        <textarea id="note" class="note-input" rows="4" placeholder="A few sentences on what you make of it"></textarea>
+      </div>
     </section>
 
     <div class="actions" id="actions" hidden>
@@ -143,6 +147,7 @@
     let savePromise = null;    // in-flight save, so tags can wait for it
     let currentUrl = '';
     let appliedTags = new Set();
+    let appliedNote = '';
 
     function api(path, options = {}) {
       options.headers = Object.assign({ 'Authorization': `Bearer ${token()}` }, options.headers || {});
@@ -199,6 +204,8 @@
       savePromise = null;
       currentUrl = '';
       appliedTags = new Set();
+      appliedNote = '';
+      $('note').value = '';
       $('pickStep').hidden = false;
       $('tagStep').hidden = true;
       $('actions').hidden = true;
@@ -211,6 +218,8 @@
       currentUrl = url;
       saved = null;
       appliedTags = new Set();
+      appliedNote = '';
+      $('note').value = '';
       tagField.clear();
       $('applied').hidden = true;
       $('pickStep').hidden = true;
@@ -259,6 +268,7 @@
       let result;
       try { result = await savePromise; } catch { return false; }
       if (!result || !result.id) return false;
+      if (!(await applyNote(result))) return false;
       const wanted = tagField.getValues().filter(t => !appliedTags.has(t));
       if (!wanted.length) return true;
       for (const tag of wanted) {
@@ -273,6 +283,33 @@
       const box = $('applied');
       box.textContent = `Tagged: ${[...appliedTags].join(', ')}`;
       box.hidden = false;
+      return true;
+    }
+
+    // Your take goes on the saved article. A link that was already in the
+    // library keeps its earlier note; the new text is added below it.
+    async function applyNote(result) {
+      const note = $('note').value.trim();
+      if (!note || note === appliedNote) return true;
+      let text = note;
+      if (!result.created && !appliedNote) {
+        const res = await api(`/api/articles/${result.id}`);
+        const existing = res.ok ? (await res.json()).note : null;
+        if (existing && existing.includes(note)) { appliedNote = note; return true; }
+        if (existing) text = `${existing}\n\n${note}`;
+      } else if (appliedNote) {
+        // Edited after an earlier save from this page: replace what we wrote.
+        const res = await api(`/api/articles/${result.id}`);
+        const existing = res.ok ? ((await res.json()).note || '') : '';
+        text = existing.endsWith(appliedNote) ? existing.slice(0, existing.length - appliedNote.length) + note : note;
+      }
+      const res = await api(`/api/articles/${result.id}/note`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ note: text })
+      });
+      if (!res.ok) { toast('Could not save your take.'); return false; }
+      appliedNote = note;
       return true;
     }
 
@@ -305,7 +342,7 @@
     $('doneBtn').addEventListener('click', async () => {
       const btn = $('doneBtn');
       btn.disabled = true;
-      btn.textContent = !saved ? 'Still saving…' : tagField.getValues().length ? 'Adding tags…' : 'Finishing…';
+      btn.textContent = !saved ? 'Still saving…' : (tagField.getValues().length || $('note').value.trim()) ? 'Adding…' : 'Finishing…';
       const ok = await applyTags();
       btn.textContent = 'Done';
       btn.disabled = false;

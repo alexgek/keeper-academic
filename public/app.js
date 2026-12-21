@@ -236,6 +236,16 @@ function initEventListeners() {
   // Insights
   document.getElementById('generateInsightsBtn').addEventListener('click', generateArticleInsights);
 
+  // Your take (notes). Ctrl/Cmd+Enter saves from any note box.
+  document.getElementById('noteSaveBtn').addEventListener('click', saveNote);
+  document.getElementById('noteCancelBtn').addEventListener('click', cancelNoteEdit);
+  const onCtrlEnter = (el, fn) => el.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); fn(); }
+  });
+  onCtrlEnter(document.getElementById('noteInput'), saveNote);
+  onCtrlEnter(document.getElementById('addNoteInput'), addArticle);
+  onCtrlEnter(document.getElementById('sheetNote'), () => document.getElementById('saveSheetForm').requestSubmit());
+
   // Range Vibe
   document.getElementById('rangeVibeBtn').addEventListener('click', () => {
     document.getElementById('rangeVibeResult').style.display = 'none';
@@ -327,26 +337,31 @@ async function addArticle() {
   const url = KeeperShare.extractUrl(input.value) || input.value.trim();
   if (!url) { input.focus(); return; }
 
-  if (await saveArticle(url, tagFields.add.getValues())) {
+  const noteInput = document.getElementById('addNoteInput');
+  if (await saveArticle(url, tagFields.add.getValues(), noteInput.value)) {
     input.value = '';
+    noteInput.value = '';
     tagFields.add.clear();
   }
 }
 
-// POST a link with tags. Returns true when the link is in the library
-// afterwards — including when it was already there, in which case the tags
-// are added to the existing entry rather than dropped.
-async function saveArticle(url, tags) {
+// POST a link with tags and (optionally) your take. Returns true when the
+// link is in the library afterwards — including when it was already there, in
+// which case the tags and note are added to the existing entry rather than
+// dropped.
+async function saveArticle(url, tags, note = '') {
+  note = (note || '').trim();
   try {
     showToast('Saving…');
     const response = await authFetch('/api/articles', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ url, tags })
+      body: JSON.stringify({ url, tags, note: note || undefined })
     });
 
     if (response.status === 409) {
       const { id } = await response.json();
+      const added = [];
       if (id && tags.length) {
         for (const tag of tags) {
           await authFetch(`/api/articles/${id}/tags`, {
@@ -355,10 +370,12 @@ async function saveArticle(url, tags) {
             body: JSON.stringify({ tag })
           });
         }
-        showToast('Already in your library. Tags added.', { saved: true });
-      } else {
-        showToast('Already in your library');
+        added.push('tags');
       }
+      if (id && note && await appendNote(id, note)) added.push('your take');
+      showToast(added.length
+        ? `Already in your library. Added ${added.join(' and ')}.`
+        : 'Already in your library', { saved: added.length > 0 });
       loadArticles();
       loadTags();
       return true;
@@ -384,6 +401,7 @@ async function saveArticle(url, tags) {
 function openSaveSheet() {
   closeSidebar();
   document.getElementById('sheetUrl').value = '';
+  document.getElementById('sheetNote').value = '';
   tagFields.sheet.clear();
   document.getElementById('saveSheet').classList.remove('hidden');
   document.getElementById('sheetUrl').focus();
@@ -425,7 +443,7 @@ async function saveFromSheet() {
   btn.disabled = true;
   btn.textContent = 'Saving…';
   try {
-    if (await saveArticle(url, tagFields.sheet.getValues())) closeSaveSheet();
+    if (await saveArticle(url, tagFields.sheet.getValues(), document.getElementById('sheetNote').value)) closeSaveSheet();
   } finally {
     btn.disabled = false;
     btn.textContent = 'Save';
@@ -446,7 +464,7 @@ function setView(view) {
   renderTagList();
 }
 
-const VIEW_NAMES = { unread: 'My list', favorites: 'Favourites', done: 'Done' };
+const VIEW_NAMES = { unread: 'My list', favorites: 'Favourites', done: 'Done', notes: 'Notes' };
 
 function renderActiveFilter() {
   const bar = document.getElementById('activeFilter');
@@ -473,6 +491,8 @@ async function loadArticles() {
       url += 'favorite=true';
     } else if (currentView === 'done') {
       url += 'done=true';
+    } else if (currentView === 'notes') {
+      url += 'hasNote=true';
     }
 
     if (currentTag) {
@@ -544,6 +564,7 @@ function renderArticles(articles) {
         ${statusBadge}
       </div>
       <div class="article-excerpt">${escapeHtml(truncate(article.excerpt || article.abstract || '', 200))}</div>
+      ${article.note ? `<div class="article-note"><span class="article-note-label">Your take</span> ${escapeHtml(truncate(article.note, 240))}</div>` : ''}
       ${article.tags ? `
         <div class="article-tags">
           ${article.tags.split(',').map(tag => `<span class="tag"><span onclick="filterByTag('${escapeJsAttr(tag)}')">${escapeHtml(tag)}</span><button class="tag-edit" onclick="event.stopPropagation();renameTag(${article.id},'${escapeJsAttr(tag)}')" title="Rename">✎</button><button class="tag-remove" onclick="event.stopPropagation();removeTag(${article.id},'${escapeJsAttr(tag)}')" title="Remove">×</button></span>`).join('')}
@@ -577,6 +598,9 @@ function emptyStateHtml() {
     title = 'Nothing here';
     text = `No ${currentView === 'done' ? 'finished ' : ''}articles are tagged “${escapeHtml(currentTag)}”${currentSource ? ' from this source' : ''}.`;
     action = `<button class="btn btn-secondary" onclick="filterByTag('${escapeJsAttr(currentTag)}')">Show all articles</button>`;
+  } else if (currentView === 'notes') {
+    title = 'No notes yet';
+    text = 'Write your take when you save a link, or open any article and add one under “Your take”. Annotated articles collect here.';
   } else if (currentView === 'favorites') {
     title = 'No favourites yet';
     text = 'Tap the star on an article to keep it here.';
@@ -679,6 +703,8 @@ async function openReader(id) {
 
     document.getElementById('readerPanel').classList.remove('hidden');
 
+    renderNote();
+
     // Load AI insights
     loadInsights(currentArticle.id);
     updateOllamaStatus();
@@ -689,6 +715,111 @@ async function openReader(id) {
     document.getElementById('deleteBtn').onclick = () => deleteArticle(currentArticle.id);
   } catch (error) {
     showToast('Failed to load article');
+  }
+}
+
+// --- Your take (notes) ---
+//
+// One note per article, written by you. Shown in the reader and on cards,
+// searchable, and passed to the model with the article when generating
+// insights, so the AI can respond to what you think.
+
+function formatNoteDate(ts) {
+  if (!ts) return '';
+  return new Date(ts).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
+}
+
+// Plain text with paragraph breaks; no HTML from the note ever reaches the DOM.
+function noteHtml(text) {
+  return text.split(/\n{2,}/).map(p => `<p>${escapeHtml(p).replace(/\n/g, '<br>')}</p>`).join('');
+}
+
+function renderNote() {
+  const view = document.getElementById('noteView');
+  const edit = document.getElementById('noteEdit');
+  const date = document.getElementById('noteDate');
+  const note = currentArticle && currentArticle.note;
+  edit.hidden = true;
+  view.hidden = false;
+  if (note) {
+    date.textContent = formatNoteDate(currentArticle.note_updated_at);
+    view.innerHTML = `<div class="note-text">${noteHtml(note)}</div>
+      <div class="note-actions"><button type="button" class="btn btn-secondary btn-small" onclick="editNote()">Edit</button>
+      <button type="button" class="link-btn" onclick="deleteNote()">Remove</button></div>`;
+  } else {
+    date.textContent = '';
+    view.innerHTML = '<button type="button" class="btn btn-secondary btn-small" onclick="editNote()">Add your take</button>';
+  }
+}
+
+function editNote() {
+  const input = document.getElementById('noteInput');
+  input.value = (currentArticle && currentArticle.note) || '';
+  document.getElementById('noteView').hidden = true;
+  document.getElementById('noteEdit').hidden = false;
+  input.focus();
+  input.setSelectionRange(input.value.length, input.value.length);
+}
+
+function cancelNoteEdit() {
+  renderNote();
+}
+
+async function putNote(articleId, note) {
+  const res = await authFetch(`/api/articles/${articleId}/note`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ note })
+  });
+  if (!res.ok) {
+    const error = await res.json().catch(() => ({}));
+    throw new Error(error.error || `server answered ${res.status}`);
+  }
+  return res.json();
+}
+
+async function saveNote() {
+  if (!currentArticle) return;
+  const articleId = currentArticle.id;
+  const note = document.getElementById('noteInput').value.trim();
+  if (note === (currentArticle.note || '')) { renderNote(); return; }
+  const btn = document.getElementById('noteSaveBtn');
+  btn.disabled = true;
+  try {
+    const updated = await putNote(articleId, note || null);
+    if (currentArticle && currentArticle.id === articleId) {
+      currentArticle.note = updated.note;
+      currentArticle.note_updated_at = updated.note_updated_at;
+      renderNote();
+      markInsightsStale();
+    }
+    showToast(note ? 'Your take is saved' : 'Your take was removed', { saved: !!note });
+    loadArticles();
+  } catch (error) {
+    showToast('Not saved: ' + error.message);
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+async function deleteNote() {
+  if (!currentArticle || !currentArticle.note) return;
+  if (!confirm('Remove your take on this article?')) return;
+  document.getElementById('noteInput').value = '';
+  await saveNote();
+}
+
+// A link saved again with a note: keep what was already written and add the
+// new text below it, unless it is the same text.
+async function appendNote(articleId, note) {
+  try {
+    const res = await authFetch(`/api/articles/${articleId}`);
+    const existing = res.ok ? (await res.json()).note : null;
+    if (existing && existing.includes(note)) return false;
+    await putNote(articleId, existing ? `${existing}\n\n${note}` : note);
+    return true;
+  } catch {
+    return false;
   }
 }
 
@@ -956,6 +1087,7 @@ async function updateCounts() {
     document.getElementById('unreadCount').textContent = counts.myList;
     document.getElementById('favCount').textContent = counts.favorites;
     document.getElementById('doneCount').textContent = counts.done;
+    document.getElementById('notesCount').textContent = counts.notes ?? 0;
   } catch {
     // Counts are decoration; a failure here should not break the list.
   }
@@ -1274,7 +1406,9 @@ async function _runInsightJob(articleId, article, tagNames) {
       suggested_tags: JSON.stringify(insights.suggested_tags || []),
       methodology: insights.methodology || null,
       limitations: insights.limitations ? JSON.stringify(insights.limitations) : null,
-      model_used: model
+      take_response: article.note ? takeResponseText(insights) : null,
+      model_used: model,
+      updated_at: Date.now()
     };
 
     // Save to server (always, even if user navigated away)
@@ -1391,6 +1525,7 @@ async function startBatchInsights() {
           suggested_tags: JSON.stringify(insights.suggested_tags || []),
           methodology: insights.methodology || null,
           limitations: insights.limitations ? JSON.stringify(insights.limitations) : null,
+          take_response: fullArticle.note ? takeResponseText(insights) : null,
           model_used: model
         })
       });
@@ -1424,12 +1559,41 @@ function updateBatchProgress() {
   document.getElementById('batchProgressFill').style.width = `${((current + 1) / total) * 100}%`;
 }
 
+// Models occasionally return the field as a list or under a slightly
+// different key; accept those rather than dropping the answer.
+function takeResponseText(insights) {
+  const value = insights.take_response ?? insights.on_your_take ?? insights.your_take ?? null;
+  if (!value) return null;
+  return Array.isArray(value) ? value.join(' ') : String(value);
+}
+
+// Insights generated before your take was last written don't reflect it.
+function insightsAreStale(data) {
+  if (!currentArticle || !currentArticle.note_updated_at || !data || !data.updated_at) return false;
+  return data.updated_at < currentArticle.note_updated_at;
+}
+
+function markInsightsStale() {
+  if (window._lastInsights && window._lastInsights.articleId === currentArticle.id) {
+    renderInsights(window._lastInsights.data);
+  }
+}
+
 function renderInsights(data) {
   const container = document.getElementById('insightsContent');
+  window._lastInsights = currentArticle ? { articleId: currentArticle.id, data } : null;
   let html = '';
+
+  if (insightsAreStale(data)) {
+    html += `<div class="insight-stale">Your take has changed since these insights were generated. <button class="link-btn" onclick="generateArticleInsights()">Regenerate</button> to include it.</div>`;
+  }
 
   if (data.summary) {
     html += `<div class="insight-summary"><div class="insight-label">Summary</div><p>${escapeHtml(data.summary)}</p></div>`;
+  }
+
+  if (data.take_response) {
+    html += `<div class="insight-take"><div class="insight-label">On your take</div><p>${escapeHtml(data.take_response)}</p></div>`;
   }
 
   try {

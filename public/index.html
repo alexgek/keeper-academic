@@ -46,6 +46,8 @@
         </div>
         <label class="visually-hidden" for="addTagsInput">Tags</label>
         <input type="text" id="addTagsInput" placeholder="Tags" />
+        <label class="visually-hidden" for="addNoteInput">Your take</label>
+        <textarea id="addNoteInput" class="note-input" rows="2" placeholder="Your take (optional)"></textarea>
       </form>
 
       <nav class="nav" aria-label="Views">
@@ -60,6 +62,10 @@
         <a href="#" class="nav-item" data-view="done">
           <span class="nav-label">Done</span>
           <span class="count" id="doneCount">0</span>
+        </a>
+        <a href="#" class="nav-item" data-view="notes">
+          <span class="nav-label">Notes</span>
+          <span class="count" id="notesCount">0</span>
         </a>
       </nav>
 
@@ -153,6 +159,23 @@
         </div>
         <div id="readerTags" class="reader-tags"></div>
 
+        <section id="noteSection" class="note-section" aria-labelledby="noteHeading">
+          <div class="note-header">
+            <h3 id="noteHeading">Your take</h3>
+            <span id="noteDate" class="note-date"></span>
+          </div>
+          <div id="noteView"></div>
+          <div id="noteEdit" hidden>
+            <label class="visually-hidden" for="noteInput">Your take</label>
+            <textarea id="noteInput" class="note-input" rows="4" placeholder="What do you make of it? A few sentences is plenty."></textarea>
+            <div class="note-actions">
+              <span class="note-hint">Ctrl+Enter to save</span>
+              <button type="button" class="btn btn-secondary btn-small" id="noteCancelBtn">Cancel</button>
+              <button type="button" class="btn btn-primary btn-small" id="noteSaveBtn">Save</button>
+            </div>
+          </div>
+        </section>
+
         <section id="insightsSection" class="insights-section">
           <div class="insights-header">
             <h3>AI insights</h3>
@@ -189,6 +212,8 @@
       <label class="field-label" for="sheetTags">Tags</label>
       <input type="text" id="sheetTags" placeholder="Type to find or add a tag" />
       <div class="quick-chips" id="sheetQuickTags" aria-label="Frequent tags"></div>
+      <label class="field-label" for="sheetNote">Your take <span class="field-optional">optional</span></label>
+      <textarea id="sheetNote" class="note-input" rows="3" placeholder="A few sentences on what you make of it"></textarea>
       <div class="modal-actions">
         <button type="button" class="btn btn-secondary" id="sheetCancelBtn">Cancel</button>
         <button type="submit" class="btn btn-primary" id="sheetSaveBtn">Save</button>

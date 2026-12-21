@@ -3,7 +3,7 @@
 
 import { Hono } from 'hono';
 import { cors } from 'hono/cors';
-import { createArticleDb, createTagDb, createInsightsDb, createSettingsDb } from './database.js';
+import { createArticleDb, createTagDb, createInsightsDb, createSettingsDb, NOTE_MAX_LENGTH } from './database.js';
 import { fetchArticle } from './fetcher.js';
 import { createZoteroClient, mapZoteroItem } from './zotero.js';
 import { isPublicHttpUrl, safeFetch } from './urlguard.js';
@@ -194,6 +194,7 @@ app.get('/api/articles', async (c) => {
       tag: url.searchParams.get('tag') || undefined,
       source: url.searchParams.get('source') || undefined,
       readingStatus: url.searchParams.get('readingStatus') || undefined,
+      hasNote: url.searchParams.get('hasNote') === 'true' ? true : undefined,
       limit: url.searchParams.get('limit') ? Math.min(Math.max(parseInt(url.searchParams.get('limit')) || 50, 1), 1000) : undefined
     };
     const articles = await articleDb.list(filters);
@@ -266,6 +267,10 @@ app.post('/api/articles', async (c) => {
     const { articleDb, tagDb } = getDb(c);
     const body = await c.req.json();
     const { url, tags, source } = body;
+    const note = typeof body.note === 'string' ? body.note : undefined;
+    if (note !== undefined && note.length > NOTE_MAX_LENGTH) {
+      return json({ error: `Note is too long (max ${NOTE_MAX_LENGTH} characters)` }, 400);
+    }
 
     // Direct article creation (for vibe entries and other non-URL sources)
     if (source === 'vibe') {
@@ -307,7 +312,7 @@ app.post('/api/articles', async (c) => {
     }
 
     const article = await fetchArticle(url);
-    const articleId = await articleDb.create(article);
+    const articleId = await articleDb.create({ ...article, note });
 
     if (tags && Array.isArray(tags)) {
       for (const tag of tags) {
@@ -339,6 +344,27 @@ app.patch('/api/articles/:id', async (c) => {
 });
 
 // Delete article
+// Your take on an article: { note } sets it, an empty string or null clears it.
+app.put('/api/articles/:id/note', async (c) => {
+  try {
+    const { articleDb } = getDb(c);
+    const id = parseInt(c.req.param('id'));
+    const body = await c.req.json().catch(() => ({}));
+    if (body.note !== null && typeof body.note !== 'string') {
+      return json({ error: 'note must be a string or null' }, 400);
+    }
+    if (typeof body.note === 'string' && body.note.length > NOTE_MAX_LENGTH) {
+      return json({ error: `Note is too long (max ${NOTE_MAX_LENGTH} characters)` }, 400);
+    }
+    const existing = await articleDb.findById(id);
+    if (!existing) return json({ error: 'Article not found' }, 404);
+    await articleDb.updateNote(id, body.note);
+    return json(await articleDb.findById(id));
+  } catch (error) {
+    return errorResponse(error);
+  }
+});
+
 app.delete('/api/articles/:id', async (c) => {
   try {
     const { articleDb } = getDb(c);

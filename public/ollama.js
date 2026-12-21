@@ -159,22 +159,46 @@ async function generate(prompt, { onToken, onThinking, onDone, onError, onModelF
   }
 }
 
+// The reader's own take on an item ("notes"), as prompt pieces. The summary
+// must stay an account of the article; the take gets its own output field so
+// the model engages with it instead of blending the reader's opinion into
+// what the article is said to claim.
+const NOTE_PROMPT_LIMIT = 2000;
+
+function takePrompt(article, jsonLabel) {
+  const note = (article.note || '').trim();
+  if (!note) return { field: '', rule: '', block: '' };
+  return {
+    field: `, "take_response": "2-3 sentences responding to my take"`,
+    rule: `
+- take_response: 2-3 sentences engaging with MY TAKE below: where the ${jsonLabel} supports it, where it challenges or complicates it, and anything I may have missed. Address me as "you". Base this on the ${jsonLabel}'s content, not general knowledge
+- Keep the summary and other fields about the ${jsonLabel} itself; do not attribute my take to the author`,
+    block: `
+
+MY TAKE (my own notes on this ${jsonLabel}, written by me, not the author):
+"""
+${note.slice(0, NOTE_PROMPT_LIMIT)}
+"""`
+  };
+}
+
 // Generate article insights (summary + key points + suggested tags)
 async function generateInsights(article, existingTags, callbacks = {}) {
   const text = prepareText(article.content);
   const tagList = existingTags.length > 0
     ? `\nExisting tags in the library: ${existingTags.join(', ')}`
     : '';
+  const take = takePrompt(article, 'article');
 
   const prompt = `Analyze this article and provide a JSON response with exactly this format:
-{"summary": "3-5 sentence summary of the article", "key_points": ["point 1", "point 2", "point 3"], "suggested_tags": ["tag1", "tag2", "tag3"]}
+{"summary": "3-5 sentence summary of the article", "key_points": ["point 1", "point 2", "point 3"], "suggested_tags": ["tag1", "tag2", "tag3"]${take.field}}
 
 Rules:
 - summary: 3-5 concise sentences covering the main argument and conclusions
 - key_points: 3-7 key takeaways, each one sentence
-- suggested_tags: 3-5 lowercase tags. Prefer from existing tags when relevant.${tagList}
+- suggested_tags: 3-5 lowercase tags. Prefer from existing tags when relevant.${tagList}${take.rule}
 
-Respond with ONLY valid JSON, no other text.
+Respond with ONLY valid JSON, no other text.${take.block}
 
 Title: ${article.title}
 Author: ${article.author || 'Unknown'}
@@ -193,9 +217,10 @@ async function generateAcademicInsights(article, existingTags, callbacks = {}) {
   const tagList = existingTags.length > 0
     ? `\nExisting tags in the library: ${existingTags.join(', ')}`
     : '';
+  const take = takePrompt(article, 'paper');
 
   const prompt = `Analyze this academic paper and provide a JSON response with exactly this format:
-{"summary": "3-5 sentence summary", "methodology": "1-2 sentences on research method", "key_findings": ["finding 1", "finding 2"], "limitations": ["limitation 1"], "relevance": "1-2 sentences on broader significance", "suggested_tags": ["tag1", "tag2"]}
+{"summary": "3-5 sentence summary", "methodology": "1-2 sentences on research method", "key_findings": ["finding 1", "finding 2"], "limitations": ["limitation 1"], "relevance": "1-2 sentences on broader significance", "suggested_tags": ["tag1", "tag2"]${take.field}}
 
 Rules:
 - summary: 3-5 sentences on the research question, approach, and conclusions
@@ -203,9 +228,9 @@ Rules:
 - key_findings: 3-5 main results or contributions
 - limitations: 1-3 noted limitations or gaps (write ["Not discussed"] if none apparent)
 - relevance: 1-2 sentences on why this paper matters or how it connects to broader themes
-- suggested_tags: 3-5 lowercase tags. Prefer from existing tags when relevant.${tagList}
+- suggested_tags: 3-5 lowercase tags. Prefer from existing tags when relevant.${tagList}${take.rule}
 
-Respond with ONLY valid JSON, no other text.
+Respond with ONLY valid JSON, no other text.${take.block}
 
 Title: ${article.title}
 Authors: ${article.author || 'Unknown'}
@@ -224,13 +249,16 @@ async function generateRangeVibe(articles, rangeLabel, callbacks = {}) {
   const articleSummaries = articles.map(a => {
     const tags = a.tags ? ` [${a.tags}]` : '';
     const summary = a.insight_summary ? `\n  Summary: ${a.insight_summary.substring(0, 200)}` : '';
-    return `- "${a.title}" (${a.site_name || 'unknown'})${tags}${summary}`;
+    return `- "${a.title}" (${a.site_name || 'unknown'})${tags}${summary}${rangeNoteLine(a)}`;
   }).join('\n');
 
   const hasSummaries = articles.some(a => a.insight_summary);
-  const contextNote = hasSummaries
+  const hasNotes = articles.some(a => a.note);
+  const contextNote = (hasSummaries
     ? ' Some articles include AI-generated summaries — use them for deeper insight into what I actually read, not just titles.'
-    : '';
+    : '') + (hasNotes
+    ? ' Lines marked "My take" are my own notes — use them to describe what I think about these topics, not only what I read, and point out where my views seem to be forming or shifting.'
+    : '');
 
   const prompt = `I saved ${articles.length} articles ${rangeLabel}. Based on the titles, sources, tags, and summaries below, write 3-4 sentences describing my reading interests and patterns during this period. Be specific about themes, not generic. If there are clear topic clusters, mention them.${contextNote}
 
@@ -242,6 +270,13 @@ Provide ONLY the 3-4 sentence insight, no preamble:`;
   return await generate(prompt, callbacks);
 }
 
+// The reader's note on an item, trimmed for multi-article prompts.
+function rangeNoteLine(a) {
+  if (!a.note) return '';
+  const note = a.note.replace(/\s+/g, ' ').trim();
+  return `\n  My take: ${note.length > 300 ? note.substring(0, 300) + '…' : note}`;
+}
+
 // Generate research theme analysis across articles
 async function generateResearchThemes(articles, rangeLabel, callbacks = {}) {
   const articleSummaries = articles.map(a => {
@@ -249,8 +284,11 @@ async function generateResearchThemes(articles, rangeLabel, callbacks = {}) {
     const tags = a.tags ? ` [${a.tags}]` : '';
     const type = a.item_type ? ` (${a.item_type})` : '';
     const summary = a.insight_summary ? `\n  Summary: ${a.insight_summary.substring(0, 200)}` : '';
-    return `- "${a.title}"${authors}${type}${tags}${summary}`;
+    return `- "${a.title}"${authors}${type}${tags}${summary}${rangeNoteLine(a)}`;
   }).join('\n');
+  const notesRule = articles.some(a => a.note)
+    ? '\n- Lines marked "My take" are my own notes; use them when naming themes and connections, and reflect my positions where relevant'
+    : '';
 
   const prompt = `I have ${articles.length} saved articles/papers ${rangeLabel}. Analyze them and respond in JSON:
 {"themes": [{"name": "theme name", "description": "1 sentence", "items": ["title1", "title2"]}, ...], "gaps": ["gap1"], "connections": ["connection1"]}
@@ -258,7 +296,7 @@ async function generateResearchThemes(articles, rangeLabel, callbacks = {}) {
 Rules:
 - themes: 2-5 topic clusters, each with a name, 1-sentence description, and list of item titles that belong
 - gaps: 1-3 topics that seem underrepresented given the apparent research interests
-- connections: 2-3 non-obvious connections between items across different themes
+- connections: 2-3 non-obvious connections between items across different themes${notesRule}
 
 Articles:
 ${articleSummaries}
